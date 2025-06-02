@@ -28,6 +28,8 @@ from .Keithley_3706A import (
 )
 from .Keithley_6500 import Keithley6500, Keithley6500CommandSetError
 
+from .Keithley_6221 import Keithley6221
+
 from .Keithley_6517A import Keithley6517A
 
 from .Keithley_7510 import (

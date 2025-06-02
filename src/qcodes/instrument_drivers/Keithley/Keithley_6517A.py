@@ -173,9 +173,19 @@ class Keithley6517A(VisaInstrument):
             label = 'Voltage',
         )
 
+        # for first time, so that it sets it in read curr mode
         self.add_parameter(
             "current",
             get_cmd="meas:curr?",      # Command to retrieve current
+            get_parser=parse_current_from_response,  # Custom parser to convert to float
+            unit = 'A',
+            label = 'Ampere',
+        )
+
+        # after first time, otherwise will take 3s for each reading lol
+        self.add_parameter(
+            "curr",
+            get_cmd="read?",      # Command to retrieve current
             get_parser=parse_current_from_response,  # Custom parser to convert to float
             unit = 'A',
             label = 'Ampere',

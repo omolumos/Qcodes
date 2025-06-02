@@ -79,13 +79,14 @@ class Keithley6500(VisaInstrument):
         """
         super().__init__(name, address, **kwargs)
 
-        command_set = self.ask("*LANG?")
-        if command_set != "SCPI":
-            error_msg = (
-                "This driver only compatible with the 'SCPI' command "
-                f"set, not '{command_set}' set"
-            )
-            raise Keithley6500CommandSetError(error_msg)
+        # command_set = self.ask("*LANG?")
+        # if command_set != "SCPI":
+        #     error_msg = (
+        #         "This driver only compatible with the 'SCPI' command "
+        #         f"set, not '{command_set}' set"
+        #     )
+        #     raise Keithley6500CommandSetError(error_msg)
+        command_set = "SCPI"
 
         self._trigger_sent = False
 
