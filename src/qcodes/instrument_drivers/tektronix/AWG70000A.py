@@ -8,28 +8,25 @@ import time
 import xml.etree.ElementTree as ET
 import zipfile as zf
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, Self
 
 import numpy as np
+import numpy.typing as npt
 from broadbean.sequence import InvalidForgedSequenceError, fs_schema
-from typing_extensions import deprecated
 
 from qcodes import validators as vals
 from qcodes.instrument import (
     ChannelList,
-    Instrument,
     InstrumentBaseKWArgs,
     InstrumentChannel,
     VisaInstrument,
     VisaInstrumentKWArgs,
 )
 from qcodes.parameters import create_on_off_val_mapping
-from qcodes.utils import QCoDeSDeprecationWarning
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
-
-    from typing_extensions import Unpack
+    from typing import Unpack
 
     from qcodes.parameters import Parameter
 
@@ -158,14 +155,14 @@ class SRValidator(vals.Validator[float]):
             validator.validate(value)
 
 
-class Tektronix70000AWGChannel(InstrumentChannel):
+class Tektronix70000AWGChannel(InstrumentChannel["TektronixAWG70000Base"]):
     """
     Class to hold a channel of the AWG.
     """
 
     def __init__(
         self,
-        parent: Instrument,
+        parent: TektronixAWG70000Base,
         name: str,
         channel: int,
         **kwargs: Unpack[InstrumentBaseKWArgs],
@@ -184,15 +181,15 @@ class Tektronix70000AWGChannel(InstrumentChannel):
 
         self.channel = channel
 
-        num_channels = self.root_instrument.num_channels
-        self.model = self.root_instrument.model
+        num_channels = self.parent.num_channels
+        self.model = self.parent.model
 
         fg = "function generator"
 
         if channel not in list(range(1, num_channels + 1)):
             raise ValueError("Illegal channel value.")
 
-        self.state: Parameter = self.add_parameter(
+        self.state: Parameter[int, Self] = self.add_parameter(
             "state",
             label=f"Channel {channel} state",
             get_cmd=f"OUTPut{channel}:STATe?",
@@ -200,7 +197,18 @@ class Tektronix70000AWGChannel(InstrumentChannel):
             vals=vals.Ints(0, 1),
             get_parser=int,
         )
-        """Parameter state"""
+        """Channel State: (OFF: 0, ON: 1)"""
+
+        self.hold: Parameter[Literal["FIRST", "ZERO"], Self] = self.add_parameter(
+            "hold",
+            label=f"Channel {channel} hold value",
+            get_cmd=f"OUTPut{channel}:WVALUE:ANALOG:STATE?",
+            set_cmd=f"OUTPut{channel}:WVALUE:ANALOG:STATE {{}}",
+            vals=vals.Enum("FIRST", "ZERO"),
+        )
+        """ the output condition of a waveform of the specified
+          channel to hold while the instrument is in the waiting-for-trigger state.
+          ZERO = 0V, FIRST = first value of next sequence"""
 
         ##################################################
         # FGEN PARAMETERS
@@ -254,7 +262,7 @@ class Tektronix70000AWGChannel(InstrumentChannel):
             label=f"Channel {channel} {fg} signal path",
             set_cmd=f"FGEN:CHANnel{channel}:PATH {{}}",
             get_cmd=f"FGEN:CHANnel{channel}:PATH?",
-            val_mapping=_fg_path_val_map[self.root_instrument.model],
+            val_mapping=_fg_path_val_map[self.parent.model],
         )
         """Parameter fgen_signalpath"""
 
@@ -431,7 +439,7 @@ class Tektronix70000AWGChannel(InstrumentChannel):
                 "Hz, minimum is 1 Hz"
             )
         else:
-            self.root_instrument.write(f"FGEN:CHANnel{channel}:FREQuency {frequency}")
+            self.parent.write(f"FGEN:CHANnel{channel}:FREQuency {frequency}")
 
     def setWaveform(self, name: str) -> None:
         """
@@ -441,10 +449,10 @@ class Tektronix70000AWGChannel(InstrumentChannel):
             name: The name of the waveform
 
         """
-        if name not in self.root_instrument.waveformList:
+        if name not in self.parent.waveformList:
             raise ValueError("No such waveform in the waveform list")
 
-        self.root_instrument.write(f'SOURce{self.channel}:CASSet:WAVeform "{name}"')
+        self.parent.write(f'SOURce{self.channel}:CASSet:WAVeform "{name}"')
 
     def setSequenceTrack(self, seqname: str, tracknr: int) -> None:
         """
@@ -455,8 +463,7 @@ class Tektronix70000AWGChannel(InstrumentChannel):
             tracknr: Which track to use (1 or 2)
 
         """
-
-        self.root_instrument.write(
+        self.parent.write(
             f'SOURCE{self.channel}:CASSet:SEQuence "{seqname}", {tracknr}'
         )
 
@@ -465,13 +472,7 @@ class Tektronix70000AWGChannel(InstrumentChannel):
         Clear assigned assets on this channel
         """
 
-        self.root_instrument.write(f"SOURce{self.channel}:CASSet:CLEAR")
-
-
-AWGChannel = Tektronix70000AWGChannel
-"""
-Alias for Tektronix70000AWGChannel for backwards compatibility.
-"""
+        self.parent.write(f"SOURce{self.channel}:CASSet:CLEAR")
 
 
 class TektronixAWG70000Base(VisaInstrument):
@@ -588,6 +589,14 @@ class TektronixAWG70000Base(VisaInstrument):
         )
         """Parameter all_output_off"""
 
+        self.force_jump: Parameter[int, Self] = self.add_parameter(
+            "force_jump",
+            label="Force Jump",
+            set_cmd="SOURCE1:JUMP:FORCE {}",
+            vals=vals.Ints(1, 16383),
+        )
+        """Parameter force_jump"""
+
         add_channel_list = self.num_channels > 2
         # We deem 2 channels too few for a channel list
         if add_channel_list:
@@ -619,6 +628,23 @@ class TektronixAWG70000Base(VisaInstrument):
         self.current_directory(self.wfmxFileFolder)
 
         self.connect_message()
+
+    def set_event_jump(
+        self, sequence_name: str, current_step: int, next_step: int
+    ) -> None:
+        """
+        Set event jump for a given step in the sequence
+
+        Args:
+            sequence_name: The name of the sequence
+            current_step: The step number in the sequence (1-indexed)
+            next_step: The step number to jump to (1-indexed)
+
+        """
+
+        self.write(
+            f"SLISt:SEQuence:STEP{current_step}:EJUMp {sequence_name}, {next_step}"
+        )
 
     def force_triggerA(self) -> None:
         """
@@ -725,7 +751,7 @@ class TektronixAWG70000Base(VisaInstrument):
         self.write("WLISt:WAVeform:DELete ALL")
 
     @staticmethod
-    def makeWFMXFile(data: np.ndarray, amplitude: float) -> bytes:
+    def makeWFMXFile(data: npt.NDArray, amplitude: float) -> bytes:
         """
         Compose a WFMX file
 
@@ -978,7 +1004,7 @@ class TektronixAWG70000Base(VisaInstrument):
         return xmlstr
 
     @staticmethod
-    def _makeWFMXFileBinaryData(data: np.ndarray, amplitude: float) -> bytes:
+    def _makeWFMXFileBinaryData(data: npt.NDArray, amplitude: float) -> bytes:
         """
         For the binary part.
 
@@ -1094,7 +1120,7 @@ class TektronixAWG70000Base(VisaInstrument):
         if set(channel_mapping.values()) != set(range(1, 1 + len(chan_list))):
             raise ValueError(
                 "Invalid channel_mapping. Must map onto "
-                f"{list(range(1, 1+len(chan_list)))}"
+                f"{list(range(1, 1 + len(chan_list)))}"
             )
 
         ##########
@@ -1247,7 +1273,7 @@ class TektronixAWG70000Base(VisaInstrument):
         event_jumps: Sequence[int],
         event_jump_to: Sequence[int],
         go_to: Sequence[int],
-        wfms: Sequence[Sequence[np.ndarray]],
+        wfms: Sequence[Sequence[npt.NDArray]],
         amplitudes: Sequence[float],
         seqname: str,
         flags: Sequence[Sequence[Sequence[int]]] | None = None,
@@ -1453,8 +1479,7 @@ class TektronixAWG70000Base(VisaInstrument):
 
         if lstlens[0] != len(elem_names):
             raise ValueError(
-                "Mismatch between number of waveforms and"
-                " number of sequencing steps."
+                "Mismatch between number of waveforms and number of sequencing steps."
             )
 
         N = lstlens[0]
@@ -1524,7 +1549,7 @@ class TektronixAWG70000Base(VisaInstrument):
                 repcount.text = "1"
             else:
                 rep.text = "RepeatCount"
-                repcount.text = f"{nreps[n-1]:d}"
+                repcount.text = f"{nreps[n - 1]:d}"
             # trigger wait
             temp_elem = ET.SubElement(step, "WaitInput")
             temp_elem.text = waitinputs[trig_waits[n - 1]]
@@ -1538,7 +1563,7 @@ class TektronixAWG70000Base(VisaInstrument):
                 jumpstep.text = "1"
             else:
                 jumpto.text = "StepIndex"
-                jumpstep.text = f"{event_jump_to[n-1]:d}"
+                jumpstep.text = f"{event_jump_to[n - 1]:d}"
             # Go to
             goto = ET.SubElement(step, "GoTo")
             gotostep = ET.SubElement(step, "GoToStep")
@@ -1547,7 +1572,7 @@ class TektronixAWG70000Base(VisaInstrument):
                 gotostep.text = "1"
             else:
                 goto.text = "StepIndex"
-                gotostep.text = f"{go_to[n-1]:d}"
+                gotostep.text = f"{go_to[n - 1]:d}"
 
             assets = ET.SubElement(step, "Assets")
             for assetname in elem_names[n - 1]:
@@ -1592,10 +1617,3 @@ class TektronixAWG70000Base(VisaInstrument):
         )
 
         return xmlstr
-
-
-@deprecated(
-    "Base class renamed TektronixAWG70000Base", category=QCoDeSDeprecationWarning
-)
-class AWG70000A(TektronixAWG70000Base):
-    pass

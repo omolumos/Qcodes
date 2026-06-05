@@ -5,14 +5,13 @@ import time
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-import pyvisa
 import pyvisa.constants
 from pyvisa.resources.serial import SerialInstrument
 
 from qcodes import validators as vals
 from qcodes.instrument import (
     ChannelList,
-    Instrument,
+    ChannelTuple,
     InstrumentBaseKWArgs,
     InstrumentChannel,
     VisaInstrument,
@@ -22,15 +21,14 @@ from qcodes.parameters import MultiChannelInstrumentParameter, ParamRawDataType
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-
-    from typing_extensions import Unpack
+    from typing import Unpack
 
     from qcodes.parameters import Parameter
 
 log = logging.getLogger(__name__)
 
 
-class QDevQDacChannel(InstrumentChannel):
+class QDevQDacChannel(InstrumentChannel["QDevQDac"]):
     """
     A single output channel of the QDac.
 
@@ -41,7 +39,7 @@ class QDevQDacChannel(InstrumentChannel):
 
     def __init__(
         self,
-        parent: Instrument,
+        parent: "QDevQDac",
         name: str,
         channum: int,
         **kwargs: "Unpack[InstrumentBaseKWArgs]",
@@ -144,9 +142,20 @@ class QDevQDacChannel(InstrumentChannel):
         update: bool | None = False,
         params_to_skip_update: "Sequence[str] | None" = None,
     ) -> dict[Any, Any]:
-        update_currents = self._parent._update_currents and update
-        if update and not self._parent._get_status_performed:
-            self._parent._update_cache(readcurrents=update_currents)
+        # setting update not None will override parent setting
+        # otherwise we use parent setting
+        # parent._update | update | do update
+        # True           | True   | True
+        # True           | None   | True
+        # True           | False  | False
+        # False          | True   | True
+        # False          | None   | False
+        # False          | False  | False
+        update_currents = (
+            self.parent._update_currents and update is not False
+        ) or update is True
+        if update and not self.parent._get_status_performed:
+            self.parent._update_cache(readcurrents=update_currents)
         # call get_status rather than getting the status individually for
         # each parameter. This is only done if _get_status_performed is False
         # this is used to signal that the parent has already called it and
@@ -172,10 +181,9 @@ class QDevQDacMultiChannelParameter(MultiChannelInstrumentParameter):
         self,
         channels: "Sequence[InstrumentChannel]",
         param_name: str,
-        *args: Any,
         **kwargs: Any,
     ):
-        super().__init__(channels, param_name, *args, **kwargs)
+        super().__init__(channels=channels, param_name=param_name, **kwargs)
 
     def get_raw(self) -> tuple[ParamRawDataType, ...]:
         """
@@ -288,7 +296,10 @@ class QDevQDac(VisaInstrument):
             channels.append(channel)
             # Should raise valueerror if name is invalid (silently fails now)
             self.add_submodule(f"ch{i:02}", channel)
-        self.add_submodule("channels", channels.to_channel_tuple())
+        self.channels: ChannelTuple[QDevQDacChannel] = self.add_submodule(
+            "channels", channels.to_channel_tuple()
+        )
+        """ChannelTuple containing all QDevQDacChannel instances"""
 
         for board in range(6):
             for sensor in range(3):
@@ -364,7 +375,7 @@ class QDevQDac(VisaInstrument):
 
         slopechans = [sl[0] for sl in self._slopes]
         if chan in slopechans:
-            slope = [sl[1] for sl in self._slopes if sl[0] == chan][0]
+            slope = next(sl[1] for sl in self._slopes if sl[0] == chan)
             # find and assign fg
             fg = min(self._fgs.difference(set(self._assigned_fgs.values())))
             self._assigned_fgs[chan] = fg
@@ -446,17 +457,17 @@ class QDevQDac(VisaInstrument):
 
     def _num_verbose(self, s: str) -> float:
         """
-        turn a return value from the QDac into a number.
+        Turn a return value from the QDac into a number.
         If the QDac is in verbose mode, this involves stripping off the
         value descriptor.
         """
         if self.verbose.get_latest():
-            s = s.split(": ")[-1]
+            s = s.rsplit(": ", maxsplit=1)[-1]
         return float(s)
 
     def _current_parser(self, s: str) -> float:
         """
-        parser for chXX_i parameter
+        Parser for chXX_i parameter
         """
         return 1e-6 * self._num_verbose(s)
 
@@ -562,7 +573,7 @@ class QDevQDac(VisaInstrument):
             # try to remove the sync from internal bookkeeping
             try:
                 sc = self._syncoutputs
-                to_remove = [sc.index(syn) for syn in sc if syn[0] == chan][0]
+                to_remove = next(sc.index(syn) for syn in sc if syn[0] == chan)
                 self._syncoutputs.remove(sc[to_remove])
             except IndexError:
                 pass
@@ -573,11 +584,11 @@ class QDevQDac(VisaInstrument):
             return
 
         if sync in [syn[1] for syn in self._syncoutputs]:
-            oldchan = [syn[0] for syn in self._syncoutputs if syn[1] == sync][0]
+            oldchan = next(syn[0] for syn in self._syncoutputs if syn[1] == sync)
             self._syncoutputs.remove((oldchan, sync))
 
         if chan in [syn[0] for syn in self._syncoutputs]:
-            oldsyn = [syn[1] for syn in self._syncoutputs if syn[0] == chan][0]
+            oldsyn = next(syn[1] for syn in self._syncoutputs if syn[0] == chan)
             self._syncoutputs[self._syncoutputs.index((chan, oldsyn))] = (chan, sync)
             return
 
@@ -589,7 +600,7 @@ class QDevQDac(VisaInstrument):
         get_cmd of the chXX_sync parameter
         """
         if chan in [syn[0] for syn in self._syncoutputs]:
-            sync = [syn[1] for syn in self._syncoutputs if syn[0] == chan][0]
+            sync = next(syn[1] for syn in self._syncoutputs if syn[0] == chan)
             return sync
         else:
             return 0
@@ -621,7 +632,7 @@ class QDevQDac(VisaInstrument):
                 self.channels[chan - 1].sync.set(0)
             try:
                 sls = self._slopes
-                to_remove = [sls.index(sl) for sl in sls if sl[0] == chan][0]
+                to_remove = next(sls.index(sl) for sl in sls if sl[0] == chan)
                 self._slopes.remove(sls[to_remove])
                 return
             # If the value was already 'Inf', the channel was not
@@ -630,7 +641,7 @@ class QDevQDac(VisaInstrument):
                 return
 
         if chan in [sl[0] for sl in self._slopes]:
-            oldslope = [sl[1] for sl in self._slopes if sl[0] == chan][0]
+            oldslope = next(sl[1] for sl in self._slopes if sl[0] == chan)
             self._slopes[self._slopes.index((chan, oldslope))] = (chan, slope)
             return
 
@@ -650,7 +661,7 @@ class QDevQDac(VisaInstrument):
         get_cmd of the chXX_slope parameter
         """
         if chan in [sl[0] for sl in self._slopes]:
-            slope = [sl[1] for sl in self._slopes if sl[0] == chan][0]
+            slope = next(sl[1] for sl in self._slopes if sl[0] == chan)
             return slope
         else:
             return "Inf"
@@ -696,7 +707,7 @@ class QDevQDac(VisaInstrument):
         chanmssg = f"wav {chan} {fg} {amplitude} {offset}"
 
         if chan in [syn[0] for syn in self._syncoutputs]:
-            sync = [syn[1] for syn in self._syncoutputs if syn[0] == chan][0]
+            sync = next(syn[1] for syn in self._syncoutputs if syn[0] == chan)
             sync_duration = 1000 * self.channels[chan - 1].sync_duration.get()
             sync_delay = 1000 * self.channels[chan - 1].sync_delay.get()
             self.write(f"syn {sync} {fg} {sync_delay} {sync_duration}")
@@ -750,7 +761,7 @@ class QDevQDac(VisaInstrument):
         """
         self.visa_handle.write("status")
 
-        log.info(f"Connected to QDac on {self._address}, {self.visa_handle.read()}")
+        log.info(f"Connected to QDac on {self.address}, {self.visa_handle.read()}")
 
         # take care of the rest of the output
         for _ in range(self._output_n_lines):
@@ -786,7 +797,7 @@ class QDevQDac(VisaInstrument):
 
         # Print the channels
         for ii in range(self.num_chans):
-            line = f"Channel {ii+1} \n"
+            line = f"Channel {ii + 1} \n"
             line += "    "
             for pp in paramstoget[0]:
                 param = getattr(self.channels[ii], pp)

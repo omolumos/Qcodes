@@ -5,6 +5,7 @@ import os
 import shutil
 import tempfile
 from contextlib import contextmanager
+from enum import StrEnum
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -14,7 +15,7 @@ from pytest import FixtureRequest
 import qcodes as qc
 from qcodes.dataset.data_set import DataSet
 from qcodes.dataset.descriptions.dependencies import InterDependencies_
-from qcodes.dataset.descriptions.param_spec import ParamSpec, ParamSpecBase
+from qcodes.dataset.descriptions.param_spec import ParamSpec
 from qcodes.dataset.measurements import Measurement
 from qcodes.dataset.sqlite.database import connect
 from qcodes.instrument_drivers.mock_instruments import (
@@ -25,11 +26,19 @@ from qcodes.instrument_drivers.mock_instruments import (
     Multi2DSetPointParam2Sizes,
     setpoint_generator,
 )
-from qcodes.parameters import ArrayParameter, Parameter, ParameterWithSetpoints
+from qcodes.parameters import (
+    ArrayParameter,
+    Parameter,
+    ParameterWithSetpoints,
+    ParamSpecBase,
+)
 from qcodes.validators import Arrays, ComplexNumbers, Numbers
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
+
+    from qcodes.dataset.data_set_protocol import DataSetProtocol
+    from qcodes.dataset.experiment_container import Experiment
 
 
 @pytest.fixture(scope="function", name="non_created_db")
@@ -131,7 +140,7 @@ def _make_scalar_dataset(dataset):
         f"param_{n_params}", "numeric", label=f"param_{n_params}", unit="Ohm"
     )
 
-    all_params = params_indep + [param_dep]
+    all_params = [*params_indep, param_dep]
 
     idps = InterDependencies_(dependencies={param_dep: tuple(params_indep)})
 
@@ -161,7 +170,7 @@ def _make_scalar_datasets_parameterized(dataset, request: FixtureRequest):
         f"param_{n_params}", "numeric", label=f"param_{n_params}", unit="Ohm"
     )
 
-    all_params = params_indep + [param_dep]
+    all_params = [*params_indep, param_dep]
 
     idps = InterDependencies_(dependencies={param_dep: tuple(params_indep)})
 
@@ -267,12 +276,23 @@ def multi_dataset(experiment, request: FixtureRequest):
         datasaver.dataset.conn.close()
 
 
-@pytest.fixture(scope="function", params=["array"])
+class MeasurementOptions(StrEnum):
+    SHAPE_KNOWN = "shape_known"
+    SHAPE_UNKNOWN = "shape_known"
+
+
+@pytest.fixture(
+    scope="function",
+    params=[MeasurementOptions.SHAPE_KNOWN, MeasurementOptions.SHAPE_UNKNOWN],
+)
 def different_setpoint_dataset(experiment, request: FixtureRequest):
     meas = Measurement()
     param = Multi2DSetPointParam2Sizes()
 
-    meas.register_parameter(param, paramtype=request.param)
+    meas.register_parameter(param, paramtype="array")
+
+    if request.param == MeasurementOptions.SHAPE_KNOWN:
+        meas.set_shapes({"this_5_3": (5, 3), "this_2_7": (2, 7)})
 
     with meas.run() as datasaver:
         datasaver.add_result(
@@ -281,6 +301,46 @@ def different_setpoint_dataset(experiment, request: FixtureRequest):
                 param.get(),
             )
         )
+    try:
+        yield datasaver.dataset
+    finally:
+        assert isinstance(datasaver.dataset, DataSet)
+        datasaver.dataset.conn.close()
+
+
+@pytest.fixture(
+    scope="function",
+    params=[MeasurementOptions.SHAPE_KNOWN, MeasurementOptions.SHAPE_UNKNOWN],
+)
+def two_params_partial_2d_dataset(
+    request: FixtureRequest,
+    experiment: Experiment,
+) -> Generator[DataSetProtocol, None, None]:
+    """
+    Dataset where two numeric parameters are measured as a function of the same
+    two numeric setpoints. The second measured parameter is only measured for
+    every second point in raster order, leaving nulls elsewhere.
+    """
+    meas = Measurement()
+    meas.register_custom_parameter("x", paramtype="numeric")
+    meas.register_custom_parameter("y", paramtype="numeric")
+    meas.register_custom_parameter("m1", paramtype="numeric", setpoints=("x", "y"))
+    meas.register_custom_parameter("m2", paramtype="numeric", setpoints=("x", "y"))
+
+    if request.param == MeasurementOptions.SHAPE_KNOWN:
+        meas.set_shapes({"m1": (5, 4), "m2": (5, 2)})
+
+    with meas.run() as datasaver:
+        xs = np.linspace(0.0, 1.0, 5)
+        ys = np.linspace(0.0, 1.0, 4)
+        ny = len(ys)
+        for ix, x in enumerate(xs):
+            for iy, y in enumerate(ys):
+                result = [("x", float(x)), ("y", float(y)), ("m1", float(x + y))]
+                # Measure m2 only on every second point in raster order
+                if (ix * ny + iy) % 2 == 0:
+                    result.append(("m2", float(x - y)))
+                datasaver.add_result(*result)
     try:
         yield datasaver.dataset
     finally:
@@ -316,13 +376,13 @@ def varlen_array_in_scalar_dataset(experiment):
     param = ArraySetPointParam()
     meas.register_parameter(scalar_param)
     meas.register_parameter(param, setpoints=(scalar_param,), paramtype="array")
-    np.random.seed(0)
+    rng = np.random.default_rng(0)
     with meas.run() as datasaver:
         for i in range(1, 10):
             scalar_param.set(i)
             param.setpoints = (np.arange(i),)
             datasaver.add_result(
-                (scalar_param, scalar_param.get()), (param, np.random.rand(i))
+                (scalar_param, scalar_param.get()), (param, rng.random(i))
             )
     try:
         yield datasaver.dataset
@@ -380,7 +440,9 @@ def array_in_str_dataset(experiment, request: FixtureRequest):
 
 
 @pytest.fixture
-def some_paramspecbases():
+def some_paramspecbases() -> tuple[
+    ParamSpecBase, ParamSpecBase, ParamSpecBase, ParamSpecBase
+]:
     psb1 = ParamSpecBase("psb1", paramtype="text", label="blah", unit="")
     psb2 = ParamSpecBase("psb2", paramtype="array", label="", unit="V")
     psb3 = ParamSpecBase("psb3", paramtype="array", label="", unit="V")
@@ -622,13 +684,14 @@ def SpectrumAnalyzer():
             self.npts = 100
             self.start = 0
             self.stop = 2e6
+            self._rng = np.random.default_rng()
 
         def get_data(self):
             # This is how it should be: the setpoints are generated at the
             # time we get. But that will of course not work with the old Loop
             self.setpoints = (tuple(np.linspace(self.start, self.stop, self.npts)),)
             # not the best SA on the market; it just returns noise...
-            return np.random.randn(self.npts)
+            return self._rng.standard_normal(self.npts)
 
     class Spectrum(BaseSpectrum):
         def get_raw(self):
@@ -655,9 +718,10 @@ def SpectrumAnalyzer():
                 setpoint_units=("Hz", "Other Hz", "Third Hz"),
                 **kwargs,
             )
+            self._rng = np.random.default_rng()
 
         def get_raw(self):
-            return np.random.randn(*self.npts)
+            return self._rng.standard_normal(self.npts)
 
     class ListSpectrum(BaseSpectrum):
         def get_raw(self):
@@ -726,9 +790,11 @@ def _make_dummy_instrument() -> Iterator[DummyChannelInstrument]:
 class ArrayshapedParam(Parameter):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self._rng = np.random.default_rng()
 
     def get_raw(self):
         assert isinstance(self.vals, Arrays)
+        assert self.vals.shape is not None
         shape = self.vals.shape
 
-        return np.random.rand(*shape)
+        return self._rng.random(shape)

@@ -443,8 +443,7 @@ class AlazarTechATS9373(AlazarTechATS):
         model = self.get_idn()["model"]
         if model != "ATS9373":
             raise Exception(
-                f"The Alazar board kind is not 'ATS9373',"
-                f" found '{model!s}' instead."
+                f"The Alazar board kind is not 'ATS9373', found '{model!s}' instead."
             )
 
     def _get_trigger_holdoff(self) -> bool:
@@ -496,11 +495,3 @@ class AlazarTechATS9373(AlazarTechATS):
             disable_mask = ~np.uint32(1 << 26)
             new_value = current_value & disable_mask
         self._write_register(58, int(new_value))
-
-
-class AlazarTech_ATS9373(AlazarTechATS9373):
-    """
-    Alias for backwards compatibility. Will eventually be deprecated and removed
-    """
-
-    pass

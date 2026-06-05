@@ -4,7 +4,7 @@ from qcodes import validators as vals
 from qcodes.instrument import VisaInstrument, VisaInstrumentKWArgs
 
 if TYPE_CHECKING:
-    from typing_extensions import Unpack
+    from typing import Unpack
 
     from qcodes.parameters import Parameter
 
@@ -224,11 +224,3 @@ class SG384(VisaInstrument):
         )
         """Parameter modulation_type"""
         self.connect_message()
-
-
-class SRS_SG384(SG384):
-    """
-    Deprecated alternative name for backwards compatibility
-    """
-
-    pass

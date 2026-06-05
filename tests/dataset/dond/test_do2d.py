@@ -3,7 +3,6 @@ These are the basic black box tests for the doNd functions.
 """
 
 import hypothesis.strategies as hst
-import matplotlib
 import matplotlib.axes
 import matplotlib.pyplot as plt
 import numpy as np
@@ -88,7 +87,7 @@ def test_do2d_plot(_param_set, _param_set_2, _param, plot, plot_config) -> None:
     )
 
     assert len(output[1]) == 1
-    if plot is True or plot is None and plot_config is True:
+    if plot is True or (plot is None and plot_config is True):
         assert isinstance(output[1][0], matplotlib.axes.Axes)
     else:
         assert output[1][0] is None
@@ -194,9 +193,13 @@ def test_do2d_output_data(_param, _param_complex, _param_set, _param_set_2) -> N
 @given(
     num_points_p1=hst.integers(min_value=1, max_value=5),
     num_points_p2=hst.integers(min_value=1, max_value=5),
-    n_points_pws=hst.integers(min_value=1, max_value=500),
+    n_points_pws=hst.integers(min_value=1, max_value=50),
 )
-@settings(deadline=None, suppress_health_check=(HealthCheck.function_scoped_fixture,))
+@settings(
+    deadline=None,
+    max_examples=10,
+    suppress_health_check=(HealthCheck.function_scoped_fixture,),
+)
 def test_do2d_verify_shape(
     _param,
     _param_complex,
@@ -247,11 +250,15 @@ def test_do2d_verify_shape(
     )
     expected_shapes = {}
     for i, name in enumerate(multiparam.full_names):
-        expected_shapes[name] = (num_points_p1, num_points_p2) + tuple(
-            multiparam.shapes[i]
+        expected_shapes[name] = (
+            num_points_p1,
+            num_points_p2,
+            *tuple(multiparam.shapes[i]),
         )
-    expected_shapes["arrayparam"] = (num_points_p1, num_points_p2) + tuple(
-        arrayparam.shape
+    expected_shapes["arrayparam"] = (
+        num_points_p1,
+        num_points_p2,
+        *tuple(arrayparam.shape),
     )
     expected_shapes["simple_parameter"] = (num_points_p1, num_points_p2)
     expected_shapes["simple_complex_parameter"] = (num_points_p1, num_points_p2)

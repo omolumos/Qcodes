@@ -6,13 +6,15 @@ from qcodes.instrument import Instrument, InstrumentBaseKWArgs, InstrumentChanne
 from qcodes.parameters import Parameter, create_on_off_val_mapping
 from qcodes.validators import Numbers
 
-from .KtMAwgDefs import *  # noqa F403
+from . import KtMAwgDefs
 
 if TYPE_CHECKING:
-    from typing_extensions import Unpack
+    from typing import Unpack
+
+_ch_type = bytes | ctypes.Array[ctypes.c_char]
 
 
-class KeysightM9336AAWGChannel(InstrumentChannel):
+class KeysightM9336AAWGChannel(InstrumentChannel["KeysightM9336A"]):
     """
     Represent the three channels of the Keysight KTM Awg driver.
     The channels can be independently controlled and programmed with
@@ -45,17 +47,17 @@ class KeysightM9336AAWGChannel(InstrumentChannel):
             label="Output Terminal Configuration",
             get_cmd=partial(
                 self.root_instrument._get_vi_int,
-                KTMAWG_ATTR_TERMINAL_CONFIGURATION,
+                KtMAwgDefs.KTMAWG_ATTR_TERMINAL_CONFIGURATION,
                 ch=self._channel,
             ),
             set_cmd=partial(
                 self.root_instrument._set_vi_int,
-                KTMAWG_ATTR_TERMINAL_CONFIGURATION,
+                KtMAwgDefs.KTMAWG_ATTR_TERMINAL_CONFIGURATION,
                 ch=self._channel,
             ),
             val_mapping={
-                "differential": KTMAWG_VAL_TERMINAL_CONFIGURATION_DIFFERENTIAL,
-                "single": KTMAWG_VAL_TERMINAL_CONFIGURATION_SINGLE_ENDED,
+                "differential": KtMAwgDefs.KTMAWG_VAL_TERMINAL_CONFIGURATION_DIFFERENTIAL,
+                "single": KtMAwgDefs.KTMAWG_VAL_TERMINAL_CONFIGURATION_SINGLE_ENDED,
             },
         )
         """Parameter output_term_config"""
@@ -65,17 +67,17 @@ class KeysightM9336AAWGChannel(InstrumentChannel):
             label="Operating Mode",
             get_cmd=partial(
                 self.root_instrument._get_vi_int,
-                KTMAWG_ATTR_OPERATION_MODE,
+                KtMAwgDefs.KTMAWG_ATTR_OPERATION_MODE,
                 ch=self._channel,
             ),
             set_cmd=partial(
                 self.root_instrument._set_vi_int,
-                KTMAWG_ATTR_OPERATION_MODE,
+                KtMAwgDefs.KTMAWG_ATTR_OPERATION_MODE,
                 ch=self._channel,
             ),
             val_mapping={
-                "continuous": KTMAWG_VAL_OPERATE_CONTINUOUS,
-                "burst": KTMAWG_VAL_OPERATE_BURST,
+                "continuous": KtMAwgDefs.KTMAWG_VAL_OPERATE_CONTINUOUS,
+                "burst": KtMAwgDefs.KTMAWG_VAL_OPERATE_BURST,
             },
         )
         """Parameter operation"""
@@ -85,12 +87,12 @@ class KeysightM9336AAWGChannel(InstrumentChannel):
             label="Output Enable",
             get_cmd=partial(
                 self.root_instrument._get_vi_bool,
-                KTMAWG_ATTR_OUTPUT_ENABLED,
+                KtMAwgDefs.KTMAWG_ATTR_OUTPUT_ENABLED,
                 ch=self._channel,
             ),
             set_cmd=partial(
                 self.root_instrument._set_vi_bool,
-                KTMAWG_ATTR_OUTPUT_ENABLED,
+                KtMAwgDefs.KTMAWG_ATTR_OUTPUT_ENABLED,
                 ch=self._channel,
             ),
             val_mapping=create_on_off_val_mapping(on_val=1, off_val=0),
@@ -103,8 +105,8 @@ class KeysightM9336AAWGChannel(InstrumentChannel):
             set_cmd=self._set_gain_control,
             get_cmd=self._get_gain_control,
             val_mapping={
-                "composite": KTMAWG_VAL_GAIN_CONTROL_COMPOSITE,
-                "component": KTMAWG_VAL_GAIN_CONTROL_COMPONENT,
+                "composite": KtMAwgDefs.KTMAWG_VAL_GAIN_CONTROL_COMPOSITE,
+                "component": KtMAwgDefs.KTMAWG_VAL_GAIN_CONTROL_COMPONENT,
             },
         )
         """Parameter gain_config"""
@@ -134,6 +136,12 @@ class KeysightM9336AAWGChannel(InstrumentChannel):
             get_cmd=self._get_digital_gain,
         )
         """Parameter digital_gain"""
+
+    @property
+    def root_instrument(self) -> "KeysightM9336A":
+        root_instrument = super().root_instrument
+        assert isinstance(root_instrument, KeysightM9336A)
+        return root_instrument
 
     def load_waveform(self, filename: str) -> None:
         path = ctypes.create_string_buffer(filename.encode("ascii"))
@@ -265,23 +273,25 @@ class KeysightM9336A(Instrument):
             self.add_submodule(ch_name, channel)
 
         self._get_driver_desc = partial(
-            self._get_vi_string, KTMAWG_ATTR_SPECIFIC_DRIVER_DESCRIPTION
+            self._get_vi_string, KtMAwgDefs.KTMAWG_ATTR_SPECIFIC_DRIVER_DESCRIPTION
         )
         self._get_driver_prefix = partial(
-            self._get_vi_string, KTMAWG_ATTR_SPECIFIC_DRIVER_PREFIX
+            self._get_vi_string, KtMAwgDefs.KTMAWG_ATTR_SPECIFIC_DRIVER_PREFIX
         )
         self._get_driver_revision = partial(
-            self._get_vi_string, KTMAWG_ATTR_SPECIFIC_DRIVER_REVISION
+            self._get_vi_string, KtMAwgDefs.KTMAWG_ATTR_SPECIFIC_DRIVER_REVISION
         )
         self._get_firmware_revision = partial(
-            self._get_vi_string, KTMAWG_ATTR_INSTRUMENT_FIRMWARE_REVISION
+            self._get_vi_string, KtMAwgDefs.KTMAWG_ATTR_INSTRUMENT_FIRMWARE_REVISION
         )
-        self._get_model = partial(self._get_vi_string, KTMAWG_ATTR_INSTRUMENT_MODEL)
+        self._get_model = partial(
+            self._get_vi_string, KtMAwgDefs.KTMAWG_ATTR_INSTRUMENT_MODEL
+        )
         self._get_serial_number = partial(
-            self._get_vi_string, KTMAWG_ATTR_MODULE_SERIAL_NUMBER
+            self._get_vi_string, KtMAwgDefs.KTMAWG_ATTR_MODULE_SERIAL_NUMBER
         )
         self._get_manufacturer = partial(
-            self._get_vi_string, KTMAWG_ATTR_INSTRUMENT_MANUFACTURER
+            self._get_vi_string, KtMAwgDefs.KTMAWG_ATTR_INSTRUMENT_MANUFACTURER
         )
 
         self._connect()
@@ -339,7 +349,7 @@ class KeysightM9336A(Instrument):
         return error_dict
 
     # Generic functions for reading/writing different attributes
-    def _get_vi_string(self, attr: int, ch: bytes = b"") -> str:
+    def _get_vi_string(self, attr: int, ch: _ch_type = b"") -> str:
         s = ctypes.create_string_buffer(self._default_buf_size)
         status = self._dll.KtMAwg_GetAttributeViString(
             self._session, ch, attr, self._default_buf_size, s
@@ -348,7 +358,7 @@ class KeysightM9336A(Instrument):
             raise ValueError(f"Driver error: {status}")
         return s.value.decode("utf-8")
 
-    def _get_vi_bool(self, attr: int, ch: bytes = b"") -> bool:
+    def _get_vi_bool(self, attr: int, ch: _ch_type = b"") -> bool:
         s = ctypes.c_uint16(0)
         status = self._dll.KtMAwg_GetAttributeViBoolean(
             self._session, ch, attr, ctypes.byref(s)
@@ -357,13 +367,13 @@ class KeysightM9336A(Instrument):
             raise ValueError(f"Driver error: {status}")
         return bool(s)
 
-    def _set_vi_bool(self, attr: int, value: bool, ch: bytes = b"") -> None:
+    def _set_vi_bool(self, attr: int, value: bool, ch: _ch_type = b"") -> None:
         v = ctypes.c_uint16(1) if value else ctypes.c_uint16(0)
         status = self._dll.KtMAwg_SetAttributeViBoolean(self._session, ch, attr, v)
         if status:
             raise ValueError(f"Driver error: {status}")
 
-    def _get_vi_real64(self, attr: int, ch: bytes = b"") -> float:
+    def _get_vi_real64(self, attr: int, ch: _ch_type = b"") -> float:
         s = ctypes.c_double(0)
         status = self._dll.KtMAwg_GetAttributeViReal64(
             self._session, ch, attr, ctypes.byref(s)
@@ -373,19 +383,19 @@ class KeysightM9336A(Instrument):
             raise ValueError(f"Driver error: {status}")
         return float(s.value)
 
-    def _set_vi_real64(self, attr: int, value: float, ch: bytes = b"") -> None:
+    def _set_vi_real64(self, attr: int, value: float, ch: _ch_type = b"") -> None:
         v = ctypes.c_double(value)
         status = self._dll.KtMAwg_SetAttributeViReal64(self._session, ch, attr, v)
         if status:
             raise ValueError(f"Driver error: {status}")
 
-    def _set_vi_int(self, attr: int, value: int, ch: bytes = b"") -> None:
+    def _set_vi_int(self, attr: int, value: int, ch: _ch_type = b"") -> None:
         v = ctypes.c_int32(value)
         status = self._dll.KtMAwg_SetAttributeViInt32(self._session, ch, attr, v)
         if status:
             raise ValueError(f"Driver error: {status}")
 
-    def _get_vi_int(self, attr: int, ch: bytes = b"") -> int:
+    def _get_vi_int(self, attr: int, ch: _ch_type = b"") -> int:
         v = ctypes.c_int32(0)
         status = self._dll.KtMAwg_GetAttributeViInt32(
             self._session, ch, attr, ctypes.byref(v)
@@ -397,10 +407,3 @@ class KeysightM9336A(Instrument):
     def close(self) -> None:
         self._dll.KtMAwg_close(self._session)
         super().close()
-
-
-KtMAWGChannel = KeysightM9336AAWGChannel
-"Alias for backwards compatibility"
-
-KtMAwg = KeysightM9336A
-"Alias for backwards compatibility"

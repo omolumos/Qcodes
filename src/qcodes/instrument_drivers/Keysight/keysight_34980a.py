@@ -2,9 +2,7 @@ import logging
 import re
 import warnings
 from functools import wraps
-from typing import TYPE_CHECKING, TypeVar
-
-from typing_extensions import ParamSpec
+from typing import TYPE_CHECKING
 
 from qcodes import validators as vals
 from qcodes.instrument import VisaInstrument, VisaInstrumentKWArgs
@@ -14,18 +12,12 @@ from .keysight_34980a_submodules import Keysight34980ASwitchMatrixSubModule
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from typing import Concatenate
-
-    from typing_extensions import Unpack
+    from typing import Concatenate, Unpack
 
 KEYSIGHT_MODELS = {"34934A": Keysight34934A}
 
-S = TypeVar("S", bound="Keysight34980A")
-P = ParamSpec("P")
-T = TypeVar("T")
 
-
-def post_execution_status_poll(
+def post_execution_status_poll[S: "Keysight34980A", T, **P](
     func: "Callable[Concatenate[S, P], T]",
 ) -> "Callable[Concatenate[S, P], T]":
     """
@@ -134,10 +126,10 @@ class Keysight34980A(VisaInstrument):
         """
         for slot in self.system_slots_info.keys():
             model_string = self.system_slots_info[slot]["model"]
-            for model in KEYSIGHT_MODELS:
+            for model, model_class in KEYSIGHT_MODELS.items():
                 if model in model_string:
                     sub_module_name = f"slot_{slot}_{model}"
-                    sub_module = KEYSIGHT_MODELS[model](self, sub_module_name, slot)
+                    sub_module = model_class(self, sub_module_name, slot)
                     self.module[slot] = sub_module
                     self.add_submodule(sub_module_name, sub_module)
                     break
@@ -160,7 +152,7 @@ class Keysight34980A(VisaInstrument):
 
     def _system_slots_info(self) -> dict[int, dict[str, str]]:
         """
-        the command SYST:CTYP? returns the following:
+        The command SYST:CTYP? returns the following:
         Agilent Technologies,<Model Number>,<Serial Number>,<Firmware Rev>
         where <Model Number> is '0' if there is no module connected to the
         given slot
@@ -180,7 +172,7 @@ class Keysight34980A(VisaInstrument):
 
     def disconnect_all(self, slot: int | None = None) -> None:
         """
-        to open/disconnect all connections on select module
+        To open/disconnect all connections on select module
 
         Args:
             slot: slot number, between 1 and 8 (self._total_slot),
@@ -193,3 +185,20 @@ class Keysight34980A(VisaInstrument):
         else:
             vals.Ints(min_value=1, max_value=self._total_slot).validate(slot)
             self.write(f"ROUT:OPEN:ALL {slot}")
+
+
+if not TYPE_CHECKING:
+    from typing import TypeVar
+
+    from typing_extensions import ParamSpec
+
+    from qcodes.utils.deprecate import _make_deprecated_typevars_getattr
+
+    __getattr__ = _make_deprecated_typevars_getattr(
+        __name__,
+        {
+            "S": TypeVar("S", bound="Keysight34980A"),
+            "T": TypeVar("T"),
+            "P": ParamSpec("P"),
+        },
+    )

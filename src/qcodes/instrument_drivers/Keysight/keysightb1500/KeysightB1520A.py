@@ -1,6 +1,6 @@
 import re
 import textwrap
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
@@ -26,7 +26,7 @@ from .KeysightB1500_module import (
 from .message_builder import MessageBuilder
 
 if TYPE_CHECKING:
-    from typing_extensions import Unpack
+    from typing import Unpack
 
     from qcodes.instrument_drivers.Keysight.keysightb1500.KeysightB1500_base import (
         KeysightB1500,
@@ -38,7 +38,7 @@ _pattern = re.compile(
 )
 
 
-class KeysightB1500CVSweeper(InstrumentChannel):
+class KeysightB1500CVSweeper(InstrumentChannel["KeysightB1520A"]):
     def __init__(
         self,
         parent: "KeysightB1520A",
@@ -352,12 +352,7 @@ class KeysightB1500CVSweeper(InstrumentChannel):
                 self.sweep_end,
                 self.sweep_steps,
             ],
-            set_cmd="WDCV "
-            "{_chan},"
-            "{sweep_mode},"
-            "{sweep_start},"
-            "{sweep_end},"
-            "{sweep_steps}",
+            set_cmd="WDCV {_chan},{sweep_mode},{sweep_start},{sweep_end},{sweep_steps}",
             get_cmd=self._get_sweep_steps(),
             get_parser=self._get_sweep_steps_parser,
         )
@@ -455,12 +450,6 @@ class KeysightB1500CVSweeper(InstrumentChannel):
         return int(resp_dict["output_after_sweep"])
 
 
-CVSweeper = KeysightB1500CVSweeper
-"""
-Alias for backwards compatibility
-"""
-
-
 class KeysightB1520A(KeysightB1500Module):
     """
     Driver for Keysight B1520A Capacitance Measurement Unit module for B1500
@@ -524,7 +513,10 @@ class KeysightB1520A(KeysightB1500Module):
         )
         """Parameter capacitance"""
 
-        self.add_submodule("correction", KeysightB1500Correction(self, "correction"))
+        self.correction: KeysightB1500Correction = self.add_submodule(
+            "correction", KeysightB1500Correction(self, "correction")
+        )
+        """Instrument module correction"""
 
         self.phase_compensation_mode: Parameter = self.add_parameter(
             name="phase_compensation_mode",
@@ -568,7 +560,10 @@ class KeysightB1520A(KeysightB1500Module):
         fluctuations by changing the bias and so on.
         """
 
-        self.add_submodule("cv_sweep", KeysightB1500CVSweeper(self, "cv_sweep"))
+        self.cv_sweep: KeysightB1500CVSweeper = self.add_submodule(
+            "cv_sweep", KeysightB1500CVSweeper(self, "cv_sweep")
+        )
+        """Instrument module cv_sweep"""
 
         self.adc_coef: GroupParameter = self.add_parameter(
             name="adc_coef",
@@ -823,37 +818,49 @@ class KeysightB1520A(KeysightB1500Module):
                     raise AssertionError("Polarity of start and end is not same.")
 
         def linear_sweep(start: float, end: float, steps: int) -> tuple[float, ...]:
-            sweep_val = np.linspace(start, end, steps)
+            sweep_val = np.linspace(start, end, steps).flatten().tolist()
             return tuple(sweep_val)
 
         def log_sweep(start: float, end: float, steps: int) -> tuple[float, ...]:
-            sweep_val = np.logspace(np.log10(start), np.log10(end), steps)
+            sweep_val = (
+                np.logspace(np.log10(start), np.log10(end), steps).flatten().tolist()
+            )
             return tuple(sweep_val)
 
         def linear_2way_sweep(
             start: float, end: float, steps: int
         ) -> tuple[float, ...]:
             if steps % 2 == 0:
-                half_list = list(np.linspace(start, end, steps // 2))
-                sweep_val = half_list + half_list[::-1]
+                half_list = np.linspace(start, end, steps // 2).flatten().tolist()
+                sweep_val = [*half_list, *half_list[::-1]]
             else:
-                half_list = list(np.linspace(start, end, steps // 2, endpoint=False))
-                sweep_val = half_list + [end] + half_list[::-1]
+                half_list = (
+                    np.linspace(start, end, steps // 2, endpoint=False)
+                    .flatten()
+                    .tolist()
+                )
+                sweep_val = [*half_list, float(np.float64(end)), *half_list[::-1]]
             return tuple(sweep_val)
 
         def log_2way_sweep(start: float, end: float, steps: int) -> tuple[float, ...]:
             if steps % 2 == 0:
-                half_list = list(
+                half_list = (
                     np.logspace(np.log10(start), np.log10(end), steps // 2)
+                    .flatten()
+                    .tolist()
                 )
+
                 sweep_val = half_list + half_list[::-1]
             else:
-                half_list = list(
+                half_list = (
                     np.logspace(
                         np.log10(start), np.log10(end), steps // 2, endpoint=False
                     )
+                    .flatten()
+                    .tolist()
                 )
-                sweep_val = half_list + [end] + half_list[::-1]
+
+                sweep_val = [*half_list, np.float64(end), *half_list[::-1]]
             return tuple(sweep_val)
 
         modes = {1: linear_sweep, 2: log_sweep, 3: linear_2way_sweep, 4: log_2way_sweep}
@@ -943,7 +950,7 @@ class KeysightB1520A(KeysightB1500Module):
             :class:`.constants.ADJQuery.Response`
 
         """
-        with self.root_instrument.timeout.set_to(self.phase_compensation_timeout):
+        with self.parent.timeout.set_to(self.phase_compensation_timeout):
             msg = MessageBuilder().adj_query(chnum=self.channels[0], mode=mode)
             response = self.ask(msg.message)
         return constants.ADJQuery.Response(int(response))
@@ -974,9 +981,7 @@ class KeysightB1520A(KeysightB1500Module):
         self.write(msg.message)
 
     def _set_measurement_mode(self, mode: MM.Mode | int) -> None:
-        self.root_instrument.set_measurement_mode(
-            mode=mode, channels=(self.channels[0],)
-        )
+        self.parent.set_measurement_mode(mode=mode, channels=(self.channels[0],))
 
     def _set_impedance_model(self, val: constants.IMP.MeasurementMode) -> None:
         msg = MessageBuilder().imp(mode=val)
@@ -1132,13 +1137,10 @@ class KeysightB1520A(KeysightB1500Module):
         self.setup_fnc_already_run = True
 
 
-B1520A = KeysightB1520A
-"""
-Alias for backwards compatiblitly
-"""
-
-
-class KeysightB1500CVSweepMeasurement(MultiParameter, StatusMixin):
+class KeysightB1500CVSweepMeasurement(
+    MultiParameter[tuple[tuple[float, ...], tuple[float, ...]], KeysightB1520A],
+    StatusMixin,
+):
     """
     CV sweep measurement outputs a list of primary (capacitance) and secondary
     parameter (disipation).
@@ -1162,8 +1164,6 @@ class KeysightB1500CVSweepMeasurement(MultiParameter, StatusMixin):
             instrument=instrument,
             **kwargs,
         )
-        self.instrument: KeysightB1520A
-        self.root_instrument: KeysightB1500
 
         self.update_name_label_unit_from_impedance_model()
 
@@ -1180,6 +1180,13 @@ class KeysightB1500CVSweepMeasurement(MultiParameter, StatusMixin):
 
         self.power_line_frequency: int = 50
         self._fudge: float = 1.5  # fudge factor for setting timeout
+
+    @property
+    def root_instrument(self) -> "KeysightB1500":
+        # since Parameter is not generic over RootInstrument type
+        # we override the property here to make the root_instrument type
+        # explicit
+        return cast("KeysightB1500", super().root_instrument)
 
     def get_raw(self) -> tuple[tuple[float, ...], tuple[float, ...]]:
         if not self.instrument.setup_fnc_already_run:
@@ -1232,13 +1239,7 @@ class KeysightB1500CVSweepMeasurement(MultiParameter, StatusMixin):
         )
 
 
-CVSweepMeasurement = KeysightB1500CVSweepMeasurement
-"""
-Alias for backwards compatibility
-"""
-
-
-class KeysightB1500Correction(InstrumentChannel):
+class KeysightB1500Correction(InstrumentChannel["KeysightB1520A"]):
     """
     A Keysight B1520A CMU submodule for performing open/short/load corrections.
     """
@@ -1247,7 +1248,7 @@ class KeysightB1500Correction(InstrumentChannel):
         super().__init__(parent=parent, name=name, **kwargs)
         self._chnum = parent.channels[0]
 
-        self.add_submodule(
+        self.frequency_list = self.add_submodule(
             "frequency_list",
             KeysightB1500FrequencyList(self, "frequency_list", self._chnum),
         )
@@ -1397,19 +1398,12 @@ class KeysightB1500Correction(InstrumentChannel):
 
         is_enabled = self.is_enabled(corr=corr)
         response_out = (
-            f"Correction status {correction_status.name} and "
-            f"Enable {is_enabled.name}"
+            f"Correction status {correction_status.name} and Enable {is_enabled.name}"
         )
         return response_out
 
 
-Correction = KeysightB1500Correction
-"""
-Alias for backwards compatibility
-"""
-
-
-class KeysightB1500FrequencyList(InstrumentChannel):
+class KeysightB1500FrequencyList(InstrumentChannel["KeysightB1500Correction"]):
     """
     A frequency list for open/short/load correction for Keysight B1520A CMU.
     """
@@ -1461,9 +1455,3 @@ class KeysightB1500FrequencyList(InstrumentChannel):
         msg = MessageBuilder().corrl_query(chnum=self._chnum, index=index)
         response = self.ask(msg.message)
         return float(response)
-
-
-FrequencyList = KeysightB1500FrequencyList
-"""
-Alias for backwards compatibility
-"""

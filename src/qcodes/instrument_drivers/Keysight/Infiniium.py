@@ -1,14 +1,19 @@
 import re
+from datetime import datetime
+from io import BytesIO
+from os.path import splitext
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 import numpy as np
+import numpy.typing as npt
 from pyvisa import VisaIOError
 from pyvisa.constants import StatusCode
 
 import qcodes.validators as vals
 from qcodes.instrument import (
     ChannelList,
+    ChannelTuple,
     InstrumentBase,
     InstrumentBaseKWArgs,
     InstrumentChannel,
@@ -25,8 +30,7 @@ from qcodes.parameters import (
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-
-    from typing_extensions import Unpack
+    from typing import Unpack
 
 
 class DSOTimeAxisParam(Parameter):
@@ -45,7 +49,7 @@ class DSOTimeAxisParam(Parameter):
         self.xincrement = xincrement
         self.points = points
 
-    def get_raw(self) -> np.ndarray:
+    def get_raw(self) -> npt.NDArray:
         """
         Return the array corresponding to this time axis.
         """
@@ -73,7 +77,7 @@ class DSOFrequencyAxisParam(Parameter):
         self.xincrement = xincrement
         self.points = points
 
-    def get_raw(self) -> np.ndarray:
+    def get_raw(self) -> npt.NDArray:
         """
         Return the array corresponding to this time axis.
         """
@@ -85,7 +89,11 @@ class DSOFrequencyAxisParam(Parameter):
         )
 
 
-class DSOTraceParam(ParameterWithSetpoints):
+class DSOTraceParam(
+    ParameterWithSetpoints[
+        npt.NDArray, "KeysightInfiniiumChannel | KeysightInfiniiumFunction"
+    ]
+):
     """
     Trace parameter for the Infiniium series DSO
     """
@@ -176,7 +184,7 @@ class DSOTraceParam(ParameterWithSetpoints):
         acquisition if instr.cache_setpoints is False
         """
         instrument: KeysightInfiniiumChannel | KeysightInfiniiumFunction
-        instrument = self.instrument  # type: ignore[assignment]
+        instrument = self.instrument
         if preamble is None:
             instrument.write(f":WAV:SOUR {self._channel}")
             preamble = instrument.ask(":WAV:PRE?").strip().split(",")
@@ -201,7 +209,7 @@ class DSOTraceParam(ParameterWithSetpoints):
         instrument.frequency_axis.xorigin = float(preamble[5])
         instrument.frequency_axis.xincrement = float(preamble[4])
 
-    def get_raw(self) -> np.ndarray:
+    def get_raw(self) -> npt.NDArray:
         """
         Get waveform data from scope
         """
@@ -226,10 +234,10 @@ class DSOTraceParam(ParameterWithSetpoints):
         root_instr.write(":WAV:DATA?")
         # Ignore first two bytes, which should be "#0"
         _ = root_instr.visa_handle.read_bytes(2)
-        data: np.ndarray
+        data: npt.NDArray
         data = root_instr.visa_handle.read_binary_values(  # type: ignore[assignment]
             "h",
-            container=np.ndarray,
+            container=npt.NDArray,
             header_fmt="empty",
             expect_termination=True,
             data_points=self._points,
@@ -253,6 +261,7 @@ class AbstractMeasurementSubsystem(InstrumentModule):
         self,
         parent: InstrumentBase,
         name: str,
+        channel: str,
         **kwargs: "Unpack[InstrumentBaseKWArgs]",
     ) -> None:
         """
@@ -260,6 +269,7 @@ class AbstractMeasurementSubsystem(InstrumentModule):
         directly, rather initialize BoundMeasurementSubsystem
         or UnboundMeasurementSubsystem.
         """
+        self._channel = channel
         super().__init__(parent, name, **kwargs)
 
         ###################################
@@ -473,17 +483,8 @@ class KeysightInfiniiumBoundMeasurement(AbstractMeasurementSubsystem):
         """
         Initialize measurement subsystem bound to a specific channel
         """
-        # Bind the channel
-        self._channel = parent.channel_name
-
         # Initialize measurement parameters
-        super().__init__(parent, name, **kwargs)
-
-
-BoundMeasurement = KeysightInfiniiumBoundMeasurement
-"""
-Alias for backwards compatibility
-"""
+        super().__init__(parent, name, channel=parent.channel_name, **kwargs)
 
 
 class KeysightInfiniiumUnboundMeasurement(AbstractMeasurementSubsystem):
@@ -496,11 +497,8 @@ class KeysightInfiniiumUnboundMeasurement(AbstractMeasurementSubsystem):
         """
         Initialize measurement subsystem where target is set by the parameter `source`.
         """
-        # Blank channel
-        self._channel = ""
-
         # Initialize measurement parameters
-        super().__init__(parent, name, **kwargs)
+        super().__init__(parent, name, channel="", **kwargs)
 
         self.source = Parameter(
             name="source",
@@ -510,6 +508,12 @@ class KeysightInfiniiumUnboundMeasurement(AbstractMeasurementSubsystem):
             get_cmd=self._get_source,
             snapshot_value=False,
         )
+
+    @property
+    def root_instrument(self) -> "KeysightInfiniium":
+        root_instrument = super().root_instrument
+        assert isinstance(root_instrument, KeysightInfiniium)
+        return root_instrument
 
     def _validate_source(self, source: str) -> str:
         """Validate and set the source."""
@@ -558,12 +562,6 @@ class KeysightInfiniiumUnboundMeasurement(AbstractMeasurementSubsystem):
             source = self.ask(":MEAS:SOUR?")
             self._channel = source.strip().split(",")[0]
         return self._channel
-
-
-UnboundMeasurement = KeysightInfiniiumUnboundMeasurement
-"""
-Alias for backwards compatibility
-"""
 
 
 class KeysightInfiniiumFunction(InstrumentChannel):
@@ -682,13 +680,7 @@ class KeysightInfiniiumFunction(InstrumentChannel):
             self.write(":SYST:HEAD OFF")
 
 
-InfiniiumFunction = KeysightInfiniiumFunction
-"""
-Alias for backwards compatibility
-"""
-
-
-class KeysightInfiniiumChannel(InstrumentChannel):
+class KeysightInfiniiumChannel(InstrumentChannel["KeysightInfiniium"]):
     def __init__(
         self,
         parent: "KeysightInfiniium",
@@ -807,12 +799,6 @@ class KeysightInfiniiumChannel(InstrumentChannel):
         self.trace.update_setpoints()
 
 
-InfiniiumChannel = KeysightInfiniiumChannel
-"""
-Alias for backwards compatibility
-"""
-
-
 class KeysightInfiniium(VisaInstrument):
     """
     This is the QCoDeS driver for the Keysight Infiniium oscilloscopes
@@ -846,10 +832,7 @@ class KeysightInfiniium(VisaInstrument):
 
         # Check if we are using pyvisa-py as our visa lib and warn users that
         # this may cause long digitize operations to fail
-        if (
-            self.visa_handle.visalib.library_path == "py"
-            and not silence_pyvisapy_warning
-        ):
+        if self.visabackend == "py" and not silence_pyvisapy_warning:
             self.log.warning(
                 "Timeout not handled correctly in pyvisa_py. This may cause"
                 " long acquisitions to fail. Either use ni/keysight visalib"
@@ -1077,7 +1060,10 @@ class KeysightInfiniium(VisaInstrument):
             channel = KeysightInfiniiumChannel(self, f"chan{i}", i)
             _channels.append(channel)
             self.add_submodule(f"ch{i}", channel)
-        self.add_submodule("channels", _channels.to_channel_tuple())
+        self.channels: ChannelTuple[KeysightInfiniiumChannel] = self.add_submodule(
+            "channels", _channels.to_channel_tuple()
+        )
+        """Tuple of oscilloscope channels."""
 
         # Functions
         _functions = ChannelList(
@@ -1089,11 +1075,17 @@ class KeysightInfiniium(VisaInstrument):
             self.add_submodule(f"func{i}", function)
         # Have to call channel list "funcs" here as functions is a
         # reserved name in Instrument.
-        self.add_submodule("funcs", _functions.to_channel_tuple())
+        self.funcs: ChannelTuple[KeysightInfiniiumFunction] = self.add_submodule(
+            "funcs", _functions.to_channel_tuple()
+        )
+        """Tuple of oscilloscope functions."""
 
         # Submodules
         meassubsys = KeysightInfiniiumUnboundMeasurement(self, "measure")
-        self.add_submodule("measure", meassubsys)
+        self.measure: KeysightInfiniiumUnboundMeasurement = self.add_submodule(
+            "measure", meassubsys
+        )
+        """Unbound measurement subsystem."""
 
     def _query_capabilities(self) -> None:
         """
@@ -1263,15 +1255,12 @@ class KeysightInfiniium(VisaInstrument):
         with_time: bool = False,
         time_fmt: str = "%Y-%m-%d_%H-%M-%S",
         divider: str = "_",
-    ) -> np.ndarray | None:
+    ) -> npt.NDArray | None:
         """Save screen to {path} with {image_type}: bmp, jpg, gif, tif, png
 
         return np.array if sucessfully saved, else return None
         """
-        from datetime import datetime
-        from io import BytesIO
-        from os.path import splitext
-
+        # we lazy import PIL here to avoid importing pillow when unused
         from PIL.Image import open as pil_open
 
         if isinstance(path, Path):
@@ -1296,9 +1285,3 @@ class KeysightInfiniium(VisaInstrument):
         except Exception as e:
             self.log.error(f"Failed to save screenshot, Error occurred: \n{e}")
             return None
-
-
-Infiniium = KeysightInfiniium
-"""
-Alias for backwards compatibility
-"""

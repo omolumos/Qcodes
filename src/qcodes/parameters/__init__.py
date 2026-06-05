@@ -68,6 +68,7 @@ more specialized ones:
 
 """
 
+from ._paramspec import ParamSpecBase, ParamSpecBaseDict
 from .array_parameter import ArrayParameter
 from .combined_parameter import CombinedParameter, combine
 from .delegate_parameter import DelegateParameter
@@ -76,10 +77,12 @@ from .group_parameter import Group, GroupParameter
 from .grouped_parameter import DelegateGroup, DelegateGroupParameter, GroupedParameter
 from .multi_channel_instrument_parameter import MultiChannelInstrumentParameter
 from .multi_parameter import MultiParameter
-from .parameter import ManualParameter, Parameter
+from .parameter import ManualParameter, Parameter, ParameterKWArgs
 from .parameter_base import (
     ParamDataType,
     ParameterBase,
+    ParameterBaseKWArgs,
+    ParameterSet,
     ParamRawDataType,
     invert_val_mapping,
 )
@@ -100,21 +103,25 @@ __all__ = [
     "Group",
     "GroupParameter",
     "GroupedParameter",
-    "GroupedParameter",
     "InstrumentRefParameter",
     "ManualParameter",
     "MultiChannelInstrumentParameter",
     "MultiParameter",
     "ParamDataType",
     "ParamRawDataType",
+    "ParamSpecBase",
+    "ParamSpecBaseDict",
     "Parameter",
     "ParameterBase",
+    "ParameterBaseKWArgs",
+    "ParameterKWArgs",
+    "ParameterSet",
     "ParameterWithSetpoints",
     "ScaledParameter",
     "SweepFixedValues",
     "SweepValues",
-    "create_on_off_val_mapping",
     "combine",
+    "create_on_off_val_mapping",
     "expand_setpoints_helper",
     "invert_val_mapping",
 ]

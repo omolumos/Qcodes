@@ -19,8 +19,7 @@ from qcodes.math_utils import FieldVector
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-    from typing_extensions import Unpack
+    from typing import Unpack
 
     from qcodes.parameters import Parameter
 
@@ -65,14 +64,25 @@ def _signal_parser(our_scaling: float, response: str) -> float:
     return float(digits) * their_scaling * our_scaling
 
 
-class OxfordMercuryWorkerPS(InstrumentChannel):
+def _temp_parser(response: str) -> float:
+    """
+    Parse a response string into a correct SI temperature value.
+
+    Args:
+        response: What comes back from instrument.ask
+
+    """
+    return float(response.rsplit(":", maxsplit=1)[-1][:-1])
+
+
+class OxfordMercuryWorkerPS(InstrumentChannel["OxfordMercuryiPS"]):
     """
     Class to hold a worker power supply for the Oxford MercuryiPS
     """
 
     def __init__(
         self,
-        parent: VisaInstrument,
+        parent: OxfordMercuryiPS,
         name: str,
         UID: str,
         **kwargs: Unpack[InstrumentBaseKWArgs],
@@ -97,10 +107,19 @@ class OxfordMercuryWorkerPS(InstrumentChannel):
 
         # The firmware update from 2.5 -> 2.6 changed the command
         # syntax slightly
-        if version.parse(self.root_instrument.firmware) >= version.parse("2.6"):
+        if version.parse(self.parent.firmware) >= version.parse("2.6"):
             self.psu_string = "SPSU"
         else:
             self.psu_string = "PSU"
+
+        self.heater_switch: Parameter = self.add_parameter(
+            "heater_switch",
+            label="Heater switch status/set",
+            get_cmd=partial(self._param_getter, "SIG:SWHT"),
+            set_cmd=partial(self._param_setter, "SIG:SWHT"),
+            get_parser=_response_preparser,
+        )
+        """Parameter heater switch"""
 
         self.voltage: Parameter = self.add_parameter(
             "voltage",
@@ -133,6 +152,7 @@ class OxfordMercuryWorkerPS(InstrumentChannel):
             "current_target",
             label="Target current",
             get_cmd=partial(self._param_getter, "SIG:CSET"),
+            set_cmd=partial(self._param_setter, "SIG:CSET"),
             unit="A",
             get_parser=partial(_signal_parser, 1),
         )
@@ -155,7 +175,9 @@ class OxfordMercuryWorkerPS(InstrumentChannel):
             label="Ramp rate (current)",
             unit="A/s",
             get_cmd=partial(self._param_getter, "SIG:RCST"),
+            set_cmd=partial(self._param_setter, "SIG:RCST"),
             get_parser=partial(_signal_parser, 1 / 60),
+            set_parser=lambda x: x * 60,
         )
         """Parameter current_ramp_rate"""
 
@@ -242,7 +264,7 @@ class OxfordMercuryWorkerPS(InstrumentChannel):
             get_cmd: raw string for the command, e.g. 'SIG:VOLT'
 
         Returns:
-            The response. Cf. MercuryiPS.ask for how much is returned
+            The response. Cf. OxfordMercuryiPS.ask for how much is returned
 
         """
         dressed_cmd = f"READ:DEV:{self.uid}:{self.psu_string}:{get_cmd}"
@@ -268,12 +290,6 @@ class OxfordMercuryWorkerPS(InstrumentChannel):
 
         # TODO: we could use the opportunity to check that we did set/achieve
         #  the intended value
-
-
-MercuryWorkerPS = OxfordMercuryWorkerPS
-"""
-Alias for backwards compatibility
-"""
 
 
 class OxfordMercuryiPS(VisaInstrument):
@@ -328,16 +344,54 @@ class OxfordMercuryiPS(VisaInstrument):
         self.firmware = self.IDN()["firmware"]
 
         # TODO: Query instrument to ensure which PSUs are actually present
-        for grp in ["GRPX", "GRPY", "GRPZ"]:
-            psu_name = grp
-            psu = OxfordMercuryWorkerPS(self, psu_name, grp)
-            self.add_submodule(psu_name, psu)
+        GRPX = OxfordMercuryWorkerPS(self, "GRPX", "GRPX")
+        self.GRPX: OxfordMercuryWorkerPS = self.add_submodule("GRPX", GRPX)
+
+        GRPY = OxfordMercuryWorkerPS(self, "GRPY", "GRPY")
+        self.GRPY: OxfordMercuryWorkerPS = self.add_submodule("GRPY", GRPY)
+
+        GRPZ = OxfordMercuryWorkerPS(self, "GRPZ", "GRPZ")
+        self.GRPZ: OxfordMercuryWorkerPS = self.add_submodule("GRPZ", GRPZ)
 
         self._field_limits = field_limits if field_limits else lambda x, y, z: True
 
         self._target_vector = FieldVector(
             x=self.GRPX.field(), y=self.GRPY.field(), z=self.GRPZ.field()
         )
+
+        self._magnet_temp_addr = "DEV:MB1.T1:TEMP"
+        self._pt1_temp_addr = "DEV:DB8.T1:TEMP"
+        self._pt2_temp_addr = "DEV:DB7.T1:TEMP"
+
+        self.magnet_temp: Parameter = self.add_parameter(
+            name="magnet_temp",
+            label="Magnet Temperature",
+            unit="K",
+            docstring="Temperature of the magnet sensor",
+            get_cmd="READ:" + self._magnet_temp_addr + ":SIG:TEMP?",
+            get_parser=_temp_parser,
+        )
+        """Parameter magnet temperature"""
+
+        self.pt1_temp: Parameter = self.add_parameter(
+            name="pt1_temp",
+            label="pt1 Temperature",
+            unit="K",
+            docstring="Temperature of the pt1",
+            get_cmd="READ:" + self._pt1_temp_addr + ":SIG:TEMP?",
+            get_parser=_temp_parser,
+        )
+        """Parameter pt1 temperature"""
+
+        self.pt2_temp: Parameter = self.add_parameter(
+            name="pt2_temp",
+            label="pt2 Temperature",
+            unit="K",
+            docstring="Temperature of the pt2",
+            get_cmd="READ:" + self._pt2_temp_addr + ":SIG:TEMP?",
+            get_parser=_temp_parser,
+        )
+        """Parameter pt2 temperature"""
 
         for coord, unit in zip(
             ["x", "y", "z", "r", "theta", "phi", "rho"],
@@ -372,8 +426,7 @@ class OxfordMercuryiPS(VisaInstrument):
                     name=f"{coord}_simulramp",
                     label=f"{coord.upper()} ramp field",
                     unit=unit,
-                    docstring="A simultaneous blocking ramp for"
-                    " a combined coordinate",
+                    docstring="A simultaneous blocking ramp for a combined coordinate",
                     get_cmd=partial(self._get_component, coord),
                     set_cmd=partial(self._set_target_and_ramp, coord, "simul_block"),
                 )
@@ -468,7 +521,9 @@ class OxfordMercuryiPS(VisaInstrument):
         cartesian_targ = self._target_vector.get_components("x", "y", "z")
         for targ, worker in zip(cartesian_targ, self.submodules.values()):
             if not isinstance(worker, OxfordMercuryWorkerPS):
-                raise RuntimeError(f"Expected a MercuryWorkerPS but got {type(worker)}")
+                raise RuntimeError(
+                    f"Expected an OxfordMercuryWorkerPS but got {type(worker)}"
+                )
             worker.field_target(targ)
 
     def _set_target_field(self, field: FieldVector) -> None:
@@ -503,7 +558,9 @@ class OxfordMercuryiPS(VisaInstrument):
         """
         for worker in self.submodules.values():
             if not isinstance(worker, OxfordMercuryWorkerPS):
-                raise RuntimeError(f"Expected a MercuryWorkerPS but got {type(worker)}")
+                raise RuntimeError(
+                    f"Expected an OxfordMercuryWorkerPS but got {type(worker)}"
+                )
             worker.ramp_to_target()
 
     def _ramp_simultaneously_blocking(self) -> None:
@@ -516,7 +573,9 @@ class OxfordMercuryiPS(VisaInstrument):
 
         for worker in self.submodules.values():
             if not isinstance(worker, OxfordMercuryWorkerPS):
-                raise RuntimeError(f"Expected a MercuryWorkerPS but got {type(worker)}")
+                raise RuntimeError(
+                    f"Expected an OxfordMercuryWorkerPS but got {type(worker)}"
+                )
             # wait for the ramp to finish, we don't care about the order
             while worker.ramp_status() == "TO SET":
                 time.sleep(0.1)
@@ -612,11 +671,13 @@ class OxfordMercuryiPS(VisaInstrument):
 
         meas_vals = self._get_measured(["x", "y", "z"])
         # we asked for three coordinates, so we know that we got a list
-        meas_vals = cast(list[float], meas_vals)
+        meas_vals = cast("list[float]", meas_vals)
 
         for cur, worker in zip(meas_vals, self.submodules.values()):
             if not isinstance(worker, OxfordMercuryWorkerPS):
-                raise RuntimeError(f"Expected a MercuryWorkerPS but got {type(worker)}")
+                raise RuntimeError(
+                    f"Expected an OxfordMercuryWorkerPS but got {type(worker)}"
+                )
             if worker.field_target() != cur:
                 if worker.field_ramp_rate() == 0:
                     raise ValueError(f"Can not ramp {worker}; ramp rate set to zero!")
@@ -664,7 +725,3 @@ class OxfordMercuryiPS(VisaInstrument):
             base_resp = resp.replace(f"STAT:{base_cmd}", "")
 
         return base_resp
-
-
-MercuryiPS = OxfordMercuryiPS
-"""Alias for backwards compatibility"""

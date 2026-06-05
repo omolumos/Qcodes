@@ -6,7 +6,7 @@ of its C library in a python-friendly way.
 
 import ctypes
 from ctypes import POINTER
-from typing import TYPE_CHECKING, Any, ClassVar, TypeAlias
+from typing import TYPE_CHECKING, Any, ClassVar
 
 # `ParameterBase` is needed because users may pass instrument parameters
 # that originate from `Instrument.parameters` dictionary which is typed
@@ -30,7 +30,7 @@ POINTER_c_uint32 = Any
 POINTER_c_long = Any
 
 
-int_or_param: TypeAlias = "int | Parameter"
+type IntOrParam = "int | Parameter"
 
 
 class AlazarATSAPI(WrappedDll):
@@ -57,7 +57,7 @@ class AlazarATSAPI(WrappedDll):
     signatures: ClassVar[dict[str, Signature]] = {}
 
     def set_trigger_time_out(
-        self, handle: int, timeout_ticks: int_or_param
+        self, handle: int, timeout_ticks: IntOrParam
     ) -> ReturnCode:
         return self._sync_dll_call("AlazarSetTriggerTimeOut", handle, timeout_ticks)
 
@@ -230,10 +230,10 @@ class AlazarATSAPI(WrappedDll):
     def set_capture_clock(
         self,
         handle: int,
-        source_id: int_or_param,
-        sample_rate_id_or_value: int_or_param,
-        edge_id: int_or_param,
-        decimation: int_or_param,
+        source_id: IntOrParam,
+        sample_rate_id_or_value: IntOrParam,
+        edge_id: IntOrParam,
+        decimation: IntOrParam,
     ) -> ReturnCode:
         return self._sync_dll_call(
             "AlazarSetCaptureClock",
@@ -255,10 +255,10 @@ class AlazarATSAPI(WrappedDll):
     def input_control(
         self,
         handle: int,
-        channel_id: int_or_param,
-        coupling_id: int_or_param,
-        range_id: int_or_param,
-        impedance_id: int_or_param,
+        channel_id: IntOrParam,
+        coupling_id: IntOrParam,
+        range_id: IntOrParam,
+        impedance_id: IntOrParam,
     ) -> ReturnCode:
         return self._sync_dll_call(
             "AlazarInputControl",
@@ -276,8 +276,8 @@ class AlazarATSAPI(WrappedDll):
     def set_bw_limit(
         self,
         handle: int,
-        channel_id: int_or_param,
-        flag: int_or_param,
+        channel_id: IntOrParam,
+        flag: IntOrParam,
     ) -> ReturnCode:
         return self._sync_dll_call("AlazarSetBWLimit", handle, channel_id, flag)
 
@@ -288,15 +288,15 @@ class AlazarATSAPI(WrappedDll):
     def set_trigger_operation(
         self,
         handle: int,
-        trigger_operation: int_or_param,
-        trigger_engine_id_1: int_or_param,
-        source_id_1: int_or_param,
-        slope_id_1: int_or_param,
-        level_1: int_or_param,
-        trigger_engine_id_2: int_or_param,
-        source_id_2: int_or_param,
-        slope_id_2: int_or_param,
-        level_2: int_or_param,
+        trigger_operation: IntOrParam,
+        trigger_engine_id_1: IntOrParam,
+        source_id_1: IntOrParam,
+        slope_id_1: IntOrParam,
+        level_1: IntOrParam,
+        trigger_engine_id_2: IntOrParam,
+        source_id_2: IntOrParam,
+        slope_id_2: IntOrParam,
+        level_2: IntOrParam,
     ) -> ReturnCode:
         return self._sync_dll_call(
             "AlazarSetTriggerOperation",
@@ -323,8 +323,8 @@ class AlazarATSAPI(WrappedDll):
     def set_external_trigger(
         self,
         handle: int,
-        coupling_id: int_or_param,
-        range_id: int_or_param,
+        coupling_id: IntOrParam,
+        range_id: IntOrParam,
     ) -> ReturnCode:
         return self._sync_dll_call(
             "AlazarSetExternalTrigger", handle, coupling_id, range_id
@@ -334,7 +334,7 @@ class AlazarATSAPI(WrappedDll):
         {"AlazarSetExternalTrigger": Signature(argument_types=[HANDLE, U32, U32])}
     )
 
-    def set_trigger_delay(self, handle: int, value: int_or_param) -> ReturnCode:
+    def set_trigger_delay(self, handle: int, value: IntOrParam) -> ReturnCode:
         return self._sync_dll_call("AlazarSetTriggerDelay", handle, value)
 
     signatures.update(
@@ -344,8 +344,8 @@ class AlazarATSAPI(WrappedDll):
     def configure_aux_io(
         self,
         handle: int,
-        mode_id: int_or_param,
-        mode_parameter_value: int_or_param,
+        mode_id: IntOrParam,
+        mode_parameter_value: IntOrParam,
     ) -> ReturnCode:
         return self._sync_dll_call(
             "AlazarConfigureAuxIO", handle, mode_id, mode_parameter_value
@@ -358,8 +358,8 @@ class AlazarATSAPI(WrappedDll):
     def set_record_size(
         self,
         handle: int,
-        pre_trigger_samples: int_or_param,
-        post_trigger_samples: int_or_param,
+        pre_trigger_samples: IntOrParam,
+        post_trigger_samples: IntOrParam,
     ) -> ReturnCode:
         return self._sync_dll_call(
             "AlazarSetRecordSize", handle, pre_trigger_samples, post_trigger_samples
@@ -665,3 +665,14 @@ class AlazarATSAPI(WrappedDll):
 
         """
         self.write_register(handle, offset, value, REGISTER_ACCESS_PASSWORD)
+
+
+if not TYPE_CHECKING:
+    from qcodes.utils.deprecate import _make_deprecated_typevars_getattr
+
+    __getattr__ = _make_deprecated_typevars_getattr(
+        __name__,
+        {
+            "int_or_param": IntOrParam,
+        },
+    )

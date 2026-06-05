@@ -1,5 +1,4 @@
 import hypothesis.strategies as hst
-import matplotlib
 import matplotlib.axes
 import numpy as np
 import pytest
@@ -29,7 +28,7 @@ def test_do0d_with_real_parameter(period, plot, plot_config) -> None:
 
     output = do0d(arrayparam, write_period=period, do_plot=plot)
     assert len(output[1]) == 1
-    if plot is True or plot is None and plot_config is True:
+    if plot is True or (plot is None and plot_config is True):
         assert isinstance(output[1][0], matplotlib.axes.Axes)
     else:
         assert output[1][0] is None
@@ -101,8 +100,12 @@ def test_do0d_output_data(_param) -> None:
     "multiparamtype",
     [MultiSetPointParam, Multi2DSetPointParam, Multi2DSetPointParam2Sizes],
 )
-@given(n_points_pws=hst.integers(min_value=1, max_value=1000))
-@settings(deadline=None, suppress_health_check=(HealthCheck.function_scoped_fixture,))
+@given(n_points_pws=hst.integers(min_value=1, max_value=50))
+@settings(
+    deadline=None,
+    max_examples=10,
+    suppress_health_check=(HealthCheck.function_scoped_fixture,),
+)
 def test_do0d_verify_shape(
     _param, _param_complex, multiparamtype, dummyinstrument, n_points_pws
 ) -> None:

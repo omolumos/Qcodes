@@ -4,7 +4,7 @@ import logging
 import os
 import warnings
 from collections.abc import Callable, Mapping, Sequence
-from enum import Enum
+from enum import StrEnum
 from importlib.metadata import entry_points
 from pathlib import Path
 from typing import (
@@ -16,9 +16,10 @@ from typing import (
 )
 
 import numpy as np
+import numpy.typing as npt
 
 from qcodes.dataset.descriptions.dependencies import InterDependencies_
-from qcodes.dataset.descriptions.param_spec import ParamSpec, ParamSpecBase
+from qcodes.dataset.descriptions.param_spec import ParamSpec
 from qcodes.dataset.export_config import (
     DataExportType,
     get_data_export_name_elements,
@@ -33,15 +34,13 @@ from .exporters.export_to_xarray import xarray_to_h5netcdf_with_complex_numbers
 from .sqlite.queries import raw_time_to_str_time
 
 if TYPE_CHECKING:
-    from typing import TypeAlias
-
     import pandas as pd
     import xarray as xr
 
     from qcodes.dataset.descriptions.rundescriber import RunDescriber
     from qcodes.dataset.descriptions.versioning.rundescribertypes import Shapes
     from qcodes.dataset.linked_datasets.links import Link
-    from qcodes.parameters import ParameterBase
+    from qcodes.parameters import ParameterBase, ParamSpecBase
 
     from .data_set_cache import DataSetCache
     from .exporters.export_info import ExportInfo
@@ -50,19 +49,23 @@ if TYPE_CHECKING:
 # twice here convert to set to ensure no duplication.
 _EXPORT_CALLBACKS = set(entry_points(group="qcodes.dataset.on_export"))
 
-array_like_types = (tuple, list, np.ndarray)
-scalar_res_types: TypeAlias = (
-    str | complex | np.integer | np.floating | np.complexfloating
+type ScalarResTypes = str | complex | np.integer | np.floating | np.complexfloating
+type ValuesType = (
+    ScalarResTypes
+    | npt.NDArray
+    | Sequence[ScalarResTypes]
+    | Sequence[Sequence[ScalarResTypes]]
 )
-values_type: TypeAlias = scalar_res_types | np.ndarray | Sequence[scalar_res_types]
-res_type: TypeAlias = "tuple[ParameterBase | str, values_type]"
-setpoints_type: TypeAlias = "Sequence[str | ParameterBase]"
-SPECS: TypeAlias = list[ParamSpec]
+type ResType = "tuple[ParameterBase | str, ValuesType]"
+type SetpointsType = "Sequence[str | ParameterBase]"
+
+
+type SPECS = list[ParamSpec]
 # Transition period type: SpecsOrInterDeps. We will allow both as input to
 # the DataSet constructor for a while, then deprecate SPECS and finally remove
 # the ParamSpec class
-SpecsOrInterDeps: TypeAlias = SPECS | InterDependencies_
-ParameterData: TypeAlias = dict[str, dict[str, np.ndarray]]
+type SpecsOrInterDeps = SPECS | InterDependencies_
+type ParameterData = dict[str, dict[str, npt.NDArray]]
 
 LOG = logging.getLogger(__name__)
 
@@ -216,13 +219,13 @@ class DataSetProtocol(Protocol):
 
     # exporters to other in memory formats
 
-    def to_xarray_dataarray_dict(
+    def to_xarray_dataset_dict(
         self,
         *params: str | ParamSpec | ParameterBase,
         start: int | None = None,
         end: int | None = None,
         use_multi_index: Literal["auto", "always", "never"] = "auto",
-    ) -> dict[str, xr.DataArray]: ...
+    ) -> dict[str, xr.Dataset]: ...
 
     def to_xarray_dataset(
         self,
@@ -249,7 +252,7 @@ class DataSetProtocol(Protocol):
     # private members called by various other parts or the api
 
     def _enqueue_results(
-        self, result_dict: Mapping[ParamSpecBase, np.ndarray]
+        self, result_dict: Mapping[ParamSpecBase, npt.NDArray]
     ) -> None: ...
 
     def _flush_data_to_database(self, block: bool = False) -> None: ...
@@ -486,8 +489,8 @@ class BaseDataSet(DataSetProtocol, Protocol):
 
     @staticmethod
     def _reshape_array_for_cache(
-        param: ParamSpecBase, param_data: np.ndarray
-    ) -> np.ndarray:
+        param: ParamSpecBase, param_data: npt.NDArray
+    ) -> npt.NDArray:
         """
         Shape cache data so it matches data read from database.
         This means:
@@ -497,7 +500,7 @@ class BaseDataSet(DataSetProtocol, Protocol):
         """
         param_data = np.atleast_1d(param_data)
         if param.type == "array":
-            new_data = np.reshape(param_data, (1,) + param_data.shape)
+            new_data = np.reshape(param_data, (1, *param_data.shape))
         else:
             new_data = param_data.ravel()
         return new_data
@@ -533,6 +536,21 @@ class BaseDataSet(DataSetProtocol, Protocol):
         return tuple(self.description.interdeps.dependencies.keys())
 
 
-class DataSetType(str, Enum):
+class DataSetType(StrEnum):
     DataSet = "DataSet"
     DataSetInMem = "DataSetInMem"
+
+
+if not TYPE_CHECKING:
+    from qcodes.utils.deprecate import _make_deprecated_typevars_getattr
+
+    __getattr__ = _make_deprecated_typevars_getattr(
+        __name__,
+        {
+            "array_like_types": (tuple, list, npt.NDArray),
+            "scalar_res_types": ScalarResTypes,
+            "values_type": ValuesType,
+            "res_type": ResType,
+            "setpoints_type": SetpointsType,
+        },
+    )

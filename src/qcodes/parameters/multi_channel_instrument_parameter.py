@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 import logging
-import sys
-from typing import TYPE_CHECKING, Any, Generic, TypeVar
+from typing import TYPE_CHECKING, Any
 
 from .multi_parameter import MultiParameter
 
@@ -13,11 +12,12 @@ if TYPE_CHECKING:
 
     from .parameter_base import ParamRawDataType
 
-InstrumentModuleType = TypeVar("InstrumentModuleType", bound="InstrumentModule")
 _LOG = logging.getLogger(__name__)
 
 
-class MultiChannelInstrumentParameter(MultiParameter, Generic[InstrumentModuleType]):
+class MultiChannelInstrumentParameter[InstrumentModuleType: "InstrumentModule"](
+    MultiParameter
+):
     """
     Parameter to get or set multiple channels simultaneously.
 
@@ -33,12 +33,12 @@ class MultiChannelInstrumentParameter(MultiParameter, Generic[InstrumentModuleTy
 
     def __init__(
         self,
+        *,
         channels: Sequence[InstrumentModuleType],
         param_name: str,
-        *args: Any,
         **kwargs: Any,
     ) -> None:
-        super().__init__(*args, **kwargs)
+        super().__init__(**kwargs)
         self._channels = channels
         self._param_name = param_name
 
@@ -74,10 +74,9 @@ class MultiChannelInstrumentParameter(MultiParameter, Generic[InstrumentModuleTy
                     "Value should either be valid for a single parameter of the channel list "
                     "or a sequence of valid values of the same length as the list."
                 )
-                if sys.version_info >= (3, 11):
-                    err.add_note(note)
-                else:
-                    _LOG.error(note)
+
+                err.add_note(note)
+
                 raise err from None
 
     @property
@@ -89,3 +88,18 @@ class MultiChannelInstrumentParameter(MultiParameter, Generic[InstrumentModuleTy
         """
 
         return self.names
+
+
+if not TYPE_CHECKING:
+    from typing import TypeVar
+
+    from qcodes.utils.deprecate import _make_deprecated_typevars_getattr
+
+    __getattr__ = _make_deprecated_typevars_getattr(
+        __name__,
+        {
+            "InstrumentModuleType": TypeVar(
+                "InstrumentModuleType", bound="InstrumentModule"
+            ),
+        },
+    )

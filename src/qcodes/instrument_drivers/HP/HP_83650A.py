@@ -8,7 +8,7 @@ from qcodes import validators as vals
 from qcodes.instrument import VisaInstrument, VisaInstrumentKWArgs
 
 if TYPE_CHECKING:
-    from typing_extensions import Unpack
+    from typing import Unpack
 
     from qcodes.parameters import Parameter
 
@@ -163,10 +163,3 @@ class HP83650A(VisaInstrument):
         print(f"{self.amstatus.label}: {self.amstatus.get()}")
         print(f"{self.pulsestatus.label}: {self.pulsestatus.get()}")
         print(f"{self.pulsesource.label}: {self.pulsesource.get()}")
-
-
-class HP_83650A(HP83650A):
-    """
-    Alias of HP83650A for backwards compatibility.
-    Will eventually be deprecated and removed.
-    """

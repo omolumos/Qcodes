@@ -1,11 +1,12 @@
 import binascii
 import logging
 from functools import partial
-from typing import Any
+from typing import TYPE_CHECKING, Any, Unpack
 
 import numpy as np
+import numpy.typing as npt
 from pyvisa.errors import VisaIOError
-from typing_extensions import TypedDict, Unpack
+from typing_extensions import TypedDict
 
 from qcodes import validators as vals
 from qcodes.instrument import (
@@ -16,6 +17,9 @@ from qcodes.instrument import (
     VisaInstrumentKWArgs,
 )
 from qcodes.parameters import ArrayParameter, Parameter, ParamRawDataType
+
+if TYPE_CHECKING:
+    from qcodes.instrument.channel import ChannelTuple
 
 log = logging.getLogger(__name__)
 
@@ -64,7 +68,7 @@ class ScopeArray(ArrayParameter):
         )
         self.channel = channel
 
-    def calc_set_points(self) -> tuple[np.ndarray, int]:
+    def calc_set_points(self) -> tuple[npt.NDArray, int]:
         assert isinstance(self.instrument, TektronixTPS2012Channel)
         message = self.instrument.ask("WFMPre?")
         preamble = self._preambleparser(message)
@@ -96,8 +100,7 @@ class ScopeArray(ArrayParameter):
         assert isinstance(self.root_instrument, TektronixTPS2012)
         if not self.root_instrument.trace_ready:
             raise TraceNotReady(
-                "Please run prepare_curvedata to prepare "
-                "the scope for giving a trace."
+                "Please run prepare_curvedata to prepare the scope for giving a trace."
             )
         message = self._curveasker(self.channel)
         _, ydata, _ = self._curveparameterparser(message)
@@ -117,7 +120,7 @@ class ScopeArray(ArrayParameter):
         return message
 
     @staticmethod
-    def _binaryparser(curve: str) -> np.ndarray:
+    def _binaryparser(curve: str) -> npt.NDArray:
         """
         Helper function for parsing the curve data
 
@@ -182,7 +185,7 @@ class ScopeArray(ArrayParameter):
 
     def _curveparameterparser(
         self, waveform: str
-    ) -> tuple[np.ndarray, np.ndarray, int]:
+    ) -> tuple[npt.NDArray, npt.NDArray, int]:
         """
         The parser for the curve parameter. Note that WAVFrm? is equivalent
         to WFMPre?; CURVe?
@@ -416,7 +419,10 @@ class TektronixTPS2012(VisaInstrument):
             channel = TektronixTPS2012Channel(self, ch_name, ch_num)
             channels.append(channel)
             self.add_submodule(ch_name, channel)
-        self.add_submodule("channels", channels.to_channel_tuple())
+        self.channels: ChannelTuple[TektronixTPS2012Channel] = self.add_submodule(
+            "channels", channels.to_channel_tuple()
+        )
+        """Tuple of TektronixTPS2012Channel"""
 
         # Necessary settings for parsing the binary curve data
         self.visa_handle.encoding = "latin-1"

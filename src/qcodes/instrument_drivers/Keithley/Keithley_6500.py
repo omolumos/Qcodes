@@ -1,17 +1,14 @@
 from functools import partial
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING
 
 from qcodes.instrument import VisaInstrument, VisaInstrumentKWArgs
 from qcodes.validators import Bool, Enum, Ints, MultiType, Numbers
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-    from typing_extensions import Unpack
+    from typing import Unpack
 
     from qcodes.parameters import Parameter
-
-T = TypeVar("T")
 
 
 def _parse_output_string(string_value: str) -> str:
@@ -202,20 +199,20 @@ class Keithley6500(VisaInstrument):
 
         for trigger in range(1, 5):
             self.add_parameter(
-                "trigger%i_delay" % trigger,
-                docstring="Set and read trigger delay for timer %i." % trigger,
+                f"trigger{trigger}_delay",
+                docstring=f"Set and read trigger delay for timer {trigger}.",
                 get_parser=float,
-                get_cmd="TRIG:TIM%i:DEL?" % trigger,
-                set_cmd="TRIG:TIM%i:DEL {}" % trigger,
+                get_cmd=f"TRIG:TIM{trigger}:DEL?",
+                set_cmd=f"TRIG:TIM{trigger}:DEL {{}}",
                 unit="s",
                 vals=Numbers(min_value=0, max_value=999999.999),
             )
 
             self.add_parameter(
-                "trigger%i_source" % trigger,
-                docstring="Set the trigger source for timer %i." % trigger,
-                get_cmd="TRIG:TIM%i:STAR:STIM?" % trigger,
-                set_cmd="TRIG:TIM%i:STAR:STIM {}" % trigger,
+                f"trigger{trigger}_source",
+                docstring=f"Set the trigger source for timer {trigger}.",
+                get_cmd=f"TRIG:TIM{trigger}:STAR:STIM?",
+                set_cmd=f"TRIG:TIM{trigger}:STAR:STIM {{}}",
                 val_mapping={
                     "immediate": "NONE",
                     "timer1": "TIM1",
@@ -260,7 +257,7 @@ class Keithley6500(VisaInstrument):
     def _read_next_value(self) -> float:
         return float(self.ask("READ?"))
 
-    def _get_mode_param(self, parameter: str, parser: "Callable[[str], T]") -> T:
+    def _get_mode_param[T](self, parameter: str, parser: "Callable[[str], T]") -> T:
         """Reads the current mode of the multimeter and ask for the given parameter.
 
         Args:
@@ -289,3 +286,16 @@ class Keithley6500(VisaInstrument):
         mode = _parse_output_string(self._mode_map[self.mode()])
         cmd = f"{mode}:{parameter} {value}"
         self.write(cmd)
+
+
+if not TYPE_CHECKING:
+    from typing import TypeVar
+
+    from qcodes.utils.deprecate import _make_deprecated_typevars_getattr
+
+    __getattr__ = _make_deprecated_typevars_getattr(
+        __name__,
+        {
+            "T": TypeVar("T"),
+        },
+    )

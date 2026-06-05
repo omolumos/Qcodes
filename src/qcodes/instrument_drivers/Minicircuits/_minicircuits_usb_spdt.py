@@ -8,7 +8,7 @@ from qcodes.instrument_drivers.Minicircuits.Base_SPDT import (
 )
 
 if TYPE_CHECKING:
-    from typing_extensions import Unpack
+    from typing import Unpack
 
     from qcodes.instrument import InstrumentBaseKWArgs
 
@@ -17,17 +17,20 @@ try:
 except ImportError:
     raise ImportError(
         """Module clr not found. Please obtain it by
-                         running 'pip install pythonnet'
-                         in a qcodes environment terminal"""
+                         installing QCoDeS with the
+                         minicircuits_usb_spdt extra, e.g. by running
+                         pip install qcodes[minicircuits_usb_spdt]"""
     )
 
 
-class MiniCircuitsUsbSPDTSwitchChannel(MiniCircuitsSPDTSwitchChannelBase):
+class MiniCircuitsUsbSPDTSwitchChannel(
+    MiniCircuitsSPDTSwitchChannelBase["MiniCircuitsUsbSPDT"]
+):
     def _set_switch(self, switch: int) -> None:
-        self._parent.switch.Set_Switch(self.channel_letter, switch - 1)
+        self.parent.switch.Set_Switch(self.channel_letter, switch - 1)
 
     def _get_switch(self) -> int:
-        status = self._parent.switch.GetSwitchesStatus(self._parent.address)[1]
+        status = self.parent.switch.GetSwitchesStatus(self._parent.address)[1]
         return int(f"{status:04b}"[-1 - self.channel_number]) + 1
 
 
@@ -58,7 +61,7 @@ class MiniCircuitsUsbSPDT(MiniCircuitsSPDTBase):
         # we keep this import local so that the module can be imported
         # without a working .net install
         clr.AddReference("System.IO")
-        from System.IO import (  # pyright: ignore[reportMissingImports]
+        from System.IO import (  # pyright: ignore[reportMissingImports]  # noqa: PLC0415
             FileNotFoundException,
         )
 
@@ -82,9 +85,9 @@ class MiniCircuitsUsbSPDT(MiniCircuitsSPDTBase):
                 in the bottom. Check that your python installation is 64bit."""
             )
         try:
-            import mcl_RF_Switch_Controller64 as mw_driver  # pyright: ignore[reportMissingImports]
+            import mcl_RF_Switch_Controller64 as mw_driver  # pyright: ignore[reportMissingImports]# noqa: PLC0415
         except ImportError:
-            import mcl_RF_Switch_Controller_NET45 as mw_driver  # pyright: ignore[reportMissingImports]
+            import mcl_RF_Switch_Controller_NET45 as mw_driver  # pyright: ignore[reportMissingImports]# noqa: PLC0415
 
         self.switch = mw_driver.USB_RF_SwitchBox()
 

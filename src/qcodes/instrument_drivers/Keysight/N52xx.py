@@ -3,11 +3,12 @@ import time
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+import numpy.typing as npt
 from pyvisa import constants, errors
-from typing_extensions import deprecated
 
 from qcodes.instrument import (
     ChannelList,
+    ChannelTuple,
     InstrumentBaseKWArgs,
     InstrumentChannel,
     VisaInstrument,
@@ -19,13 +20,11 @@ from qcodes.parameters import (
     ParameterWithSetpoints,
     create_on_off_val_mapping,
 )
-from qcodes.utils import QCoDeSDeprecationWarning
 from qcodes.validators import Arrays, Bool, Enum, Ints, Numbers
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-
-    from typing_extensions import Unpack
+    from typing import Unpack
 
 
 class PNAAxisParameter(Parameter):
@@ -45,7 +44,7 @@ class PNAAxisParameter(Parameter):
         self._stopparam = stopparam
         self._pointsparam = pointsparam
 
-    def get_raw(self) -> np.ndarray:
+    def get_raw(self) -> npt.NDArray:
         """
         Return the axis values, with values retrieved from the parent instrument
         """
@@ -53,7 +52,7 @@ class PNAAxisParameter(Parameter):
 
 
 class PNALogAxisParamter(PNAAxisParameter):
-    def get_raw(self) -> np.ndarray:
+    def get_raw(self) -> npt.NDArray:
         """
         Return the axis values on a log scale, with values retrieved from
         the parent instrument
@@ -62,7 +61,7 @@ class PNALogAxisParamter(PNAAxisParameter):
 
 
 class PNATimeAxisParameter(PNAAxisParameter):
-    def get_raw(self) -> np.ndarray:
+    def get_raw(self) -> npt.NDArray:
         """
         Return the axis values on a time scale, with values retrieved from
         the parent instrument
@@ -70,7 +69,7 @@ class PNATimeAxisParameter(PNAAxisParameter):
         return np.linspace(0, self._stopparam(), self._pointsparam())
 
 
-class FormattedSweep(ParameterWithSetpoints):
+class FormattedSweep(ParameterWithSetpoints[npt.NDArray, "KeysightPNATrace"]):
     """
     Mag will run a sweep, including averaging, before returning data.
     As such, wait time in a loop is not needed.
@@ -79,7 +78,7 @@ class FormattedSweep(ParameterWithSetpoints):
     def __init__(
         self,
         name: str,
-        instrument: "KeysightPNABase",
+        instrument: "KeysightPNATrace",
         sweep_format: str,
         label: str,
         unit: str,
@@ -97,7 +96,7 @@ class FormattedSweep(ParameterWithSetpoints):
         """
         if self.instrument is None:
             raise RuntimeError("Cannot return setpoints if not attached to instrument")
-        root_instrument: PNABase = self.root_instrument  # type: ignore[assignment]
+        root_instrument: KeysightPNABase = self.root_instrument
         sweep_type = root_instrument.sweep_type()
         if sweep_type == "LIN":
             return (root_instrument.frequency_axis,)
@@ -116,10 +115,16 @@ class FormattedSweep(ParameterWithSetpoints):
         """
         return
 
-    def get_raw(self) -> np.ndarray:
+    @property
+    def root_instrument(self) -> "KeysightPNABase":
+        root_instrument = super().root_instrument
+        assert isinstance(root_instrument, KeysightPNABase)
+        return root_instrument
+
+    def get_raw(self) -> npt.NDArray:
         if self.instrument is None:
             raise RuntimeError("Cannot get data without instrument")
-        root_instr = self.instrument.root_instrument
+        root_instr = self.root_instrument
         # Check if we should run a new sweep
         auto_sweep = root_instr.auto_sweep()
 
@@ -131,12 +136,12 @@ class FormattedSweep(ParameterWithSetpoints):
         data = root_instr.visa_handle.query_binary_values(
             "CALC:DATA? FDATA", datatype="f", is_big_endian=True
         )
-        data = np.array(data)
+        data_array = np.array(data)
         # Restore previous state if it was changed
         if auto_sweep:
             root_instr.sweep_mode(prev_mode)
 
-        return data
+        return data_array
 
 
 class KeysightPNAPort(InstrumentChannel):
@@ -183,7 +188,7 @@ PNAPort = KeysightPNAPort
 "Alis for backwards compatibility"
 
 
-class KeysightPNATrace(InstrumentChannel):
+class KeysightPNATrace(InstrumentChannel["KeysightPNABase"]):
     """
     Allow operations on individual PNA traces.
     """
@@ -293,6 +298,12 @@ class KeysightPNATrace(InstrumentChannel):
         )
         """Parameter polar"""
 
+    @property
+    def root_instrument(self) -> "KeysightPNABase":
+        root_instrument = super().root_instrument
+        assert isinstance(root_instrument, KeysightPNABase)
+        return root_instrument
+
     def disable(self) -> None:
         """
         Disable this trace on the PNA
@@ -300,7 +311,7 @@ class KeysightPNATrace(InstrumentChannel):
         self.write(f"DISP:TRAC{self.trace_num}:STAT 0")
 
     @staticmethod
-    def _parse_polar_data(data: np.ndarray) -> np.ndarray:
+    def _parse_polar_data(data: npt.NDArray) -> npt.NDArray:
         """
         Parse the 2*n-length flat array coming from the instrument
         and convert to n-length array of complex numbers
@@ -343,8 +354,7 @@ class KeysightPNATrace(InstrumentChannel):
                 )
             elif source == "EXT":
                 msg += (
-                    "The trigger source is external. Is the trigger "
-                    "source functional?"
+                    "The trigger source is external. Is the trigger source functional?"
                 )
             self.log.warning(msg)
             raise
@@ -440,7 +450,11 @@ class KeysightPNABase(VisaInstrument):
             )
             ports.append(port)
             self.add_submodule(f"port{port_num}", port)
-        self.add_submodule("ports", ports.to_channel_tuple())
+
+        self.ports: ChannelTuple[KeysightPNAPort] = self.add_submodule(
+            "ports", ports.to_channel_tuple()
+        )
+        """Tuple of KeysightPNAPort submodules"""
 
         # RF output
         self.output: Parameter = self.add_parameter(
@@ -828,13 +842,3 @@ class KeysightPNAxBase(KeysightPNABase):
             vals=Numbers(min_value=self.min_freq, max_value=self.max_freq),
         )
         """Parameter aux_frequency"""
-
-
-@deprecated("Use KeysightPNABase", category=QCoDeSDeprecationWarning)
-class PNABase(KeysightPNABase):
-    pass
-
-
-@deprecated("Use KeysightPNAxBase", category=QCoDeSDeprecationWarning)
-class PNAxBase(KeysightPNAxBase):
-    pass

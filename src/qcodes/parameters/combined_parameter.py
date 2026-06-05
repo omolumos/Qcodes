@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import collections
-import collections.abc
 import logging
 from copy import copy
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+import numpy.typing as npt
 
 from qcodes.metadatable import Metadatable
 from qcodes.utils import full_class
@@ -128,7 +128,7 @@ class CombinedParameter(Metadatable):
             setFunction(value)
         return values
 
-    def sweep(self, *array: np.ndarray) -> CombinedParameter:
+    def sweep(self, *array: npt.NDArray) -> CombinedParameter:
         """
         Creates a new combined parameter to be iterated over.
         One can sweep over either:
@@ -173,6 +173,10 @@ class CombinedParameter(Metadatable):
             # this means the array is 1d
             raise ValueError(_error_msg.format(self.dimensionality, 1))
 
+        # type safety. Since the dtype is not specified in this method
+        # anything can be the dtype of the array which is not allowed
+        # the user is responsible for calling this method with a
+        # dtype that makes sense
         new.setpoints = nparray.tolist()
         return new
 

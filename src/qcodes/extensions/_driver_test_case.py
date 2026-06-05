@@ -25,10 +25,10 @@ Using `DriverTestCase` is pretty easy:
 """
 
 
-class DriverTestCase(unittest.TestCase):
+class DriverTestCase[T: "Instrument"](unittest.TestCase):
     # override this in a subclass
-    driver: type[Instrument] | None = None
-    instrument: Instrument
+    driver: type[T] | None = None
+    instrument: T
 
     @classmethod
     def setUpClass(cls) -> None:

@@ -30,21 +30,17 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        python-version: ["3.12", "3.13", "3.14"]
         min-version: [false]
         include:
           - os: ubuntu-latest
-            python-version: "3.10"
+            python-version: "3.12"
             min-version: true
         exclude:
-          - os: ubuntu-latest
-            python-version: "3.10"
-          - os: windows-latest
-            python-version: "3.11"
-          - os: windows-latest
-            python-version: "3.12"
           - os: windows-latest
             python-version: "3.13"
+          - os: windows-latest
+            python-version: "3.14"
     env:
       OS: ${{ matrix.os }}
       PYTHON: ${{ matrix.python-version }}
@@ -52,17 +48,17 @@ jobs:
     steps:
 
     - name: Harden Runner
-      uses: step-security/harden-runner@0080882f6c36860b6ba35c610c98ce87d4e2f26f # v2.10.2
+      uses: step-security/harden-runner@9af89fc71515a100421586dfdb3dc9c984fbf411 # v2.19.4
       with:
         egress-policy: audit
 
-    - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+    - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
       with:
         submodules: true
         # we need full history with tags for the version number
         fetch-depth: '0'
     - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+      uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
       with:
         python-version: ${{ matrix.python-version }}
         cache: 'pip'
@@ -93,24 +89,43 @@ jobs:
         echo "version=$PYRIGHT_VERSION" >> $GITHUB_OUTPUT
       working-directory: .github
       shell: bash
-    - uses: jakebailey/pyright-action@b5d50e5cde6547546a5c4ac92e416a8c2c1a1dfe # v2.3.2
+
+    # below we use always to ensure that the steps are run
+    # even if the previous steps fail. This allows users to get feedback
+    # from both typechecking and tests even if one of them fails.
+    - name: Run Pyright
+      uses: jakebailey/pyright-action@8ec14b5cfe41f26e5f41686a31eb6012758217ef # v3.0.2
       with:
         version: ${{ steps.pyright-version.outputs.version }}
-      if: ${{ !matrix.min-version }}
+      if: ${{ !matrix.min-version && always() }}
+      id: pyright
     - name: Run Mypy
       run: mypy -p qcodes
-      if: ${{ !matrix.min-version }}
+      if: ${{ !matrix.min-version && always() }}
+      id: mypy
+    - name: Set pytest basetemp
+      if: ${{ runner.os == 'Windows' }}
+      run: echo "PYTEST_BASETEMP=--basetemp=D:\\tmp" >> $GITHUB_ENV
+      shell: bash
     - name: Run parallel tests
+      if: ${{ always() }}
+      shell: bash
       run: |
-        pytest -m "not serial" --cov=qcodes --cov-report xml --hypothesis-profile ci  --durations=20 $PYTEST_OPT tests
+        set -x
+        pytest -m "not serial" --cov --cov-report xml --hypothesis-profile ci  --durations=20 $PYTEST_OPT $PYTEST_BASETEMP tests
+      id: parallel_tests
 # a subset of the tests fails when run in parallel on Windows so run those in serial here
     - name: Run serial tests
+      if: ${{ always() }}
+      shell: bash
       run: |
-        pytest -m "serial" -n 0 --dist no --cov=qcodes --cov-report xml --cov-append --hypothesis-profile ci $PYTEST_OPT tests
+        set -x
+        pytest -m "serial" -n 0 --dist no --cov --cov-report xml --cov-append --hypothesis-profile ci $PYTEST_OPT $PYTEST_BASETEMP tests
+      id: serial_tests
     - name: Upload coverage to Codecov
-      uses: codecov/codecov-action@985343d70564a82044c1b7fcb84c2fa05405c1a2 # v5.0.4
+      uses: codecov/codecov-action@e79a6962e0d4c0c17b229090214935d2e33f8354 # v6.0.1
       with:
-        file: ./coverage.xml
+        files: ./coverage.xml
         env_vars: OS,PYTHON
         token: ${{ secrets.CODECOV_TOKEN }}
       if: ${{ github.event_name != 'merge_group' }}

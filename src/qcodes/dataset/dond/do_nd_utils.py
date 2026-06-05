@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
@@ -62,7 +62,7 @@ def _register_parameters(
         meas.register_parameter(parameter, setpoints=setpoints)
 
     if shapes is not None:
-        parameter_names = [param.full_name for param in real_parameters]
+        parameter_names = [param.register_name for param in real_parameters]
         for param in real_parameters:
             if isinstance(param, MultiParameter):
                 parameter_names.extend(param.full_names)
@@ -120,7 +120,7 @@ def _register_actions(
 
 
 @contextmanager
-def catch_interrupts() -> Iterator[Callable[[], MeasInterruptT | None]]:
+def catch_interrupts() -> Generator[Callable[[], MeasInterruptT | None], None, None]:
     interrupt_exception: MeasInterruptT | None = None
     interrupt_raised = False
 

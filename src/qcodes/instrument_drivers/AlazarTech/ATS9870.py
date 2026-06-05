@@ -401,14 +401,5 @@ class AlazarTechATS9870(AlazarTechATS):
         model = self.get_idn()["model"]
         if model != "ATS9870":
             raise Exception(
-                f"The Alazar board kind is not 'ATS9870',"
-                f" found '{model!s}' instead."
+                f"The Alazar board kind is not 'ATS9870', found '{model!s}' instead."
             )
-
-
-class AlazarTech_ATS9870(AlazarTechATS9870):
-    """
-    Alias for backwards compatibility. Will eventually be deprecated and removed
-    """
-
-    pass

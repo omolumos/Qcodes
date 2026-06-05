@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import time
 import weakref
-from typing import TYPE_CHECKING, Any, Protocol, TypeVar, overload
+from typing import TYPE_CHECKING, Any, Protocol, overload
 
 from qcodes.utils import strip_attrs
 from qcodes.validators import Anything
@@ -14,7 +14,7 @@ from .instrument_base import InstrumentBase, InstrumentBaseKWArgs
 from .instrument_meta import InstrumentMeta
 
 if TYPE_CHECKING:
-    from typing_extensions import Unpack
+    from typing import Self, Unpack
 
     from qcodes.logger.instrument_logger import InstrumentLoggerAdapter
 
@@ -30,8 +30,6 @@ class InstrumentProtocol(Protocol):
 
     def write(self, cmd: str) -> None: ...
 
-
-T = TypeVar("T", bound="Instrument")
 
 # a metaclass that overrides __call__ means that we lose
 # both the args and return type hints.
@@ -70,7 +68,10 @@ class Instrument(InstrumentBase, metaclass=instrument_meta_class):
 
         super().__init__(name=name, **kwargs)
 
-        self.add_parameter("IDN", get_cmd=self.get_idn, vals=Anything())
+        self.IDN = self.add_parameter("IDN", get_cmd=self.get_idn, vals=Anything())
+        """
+        Standard IDN parameter, which queries the instrument for its ID
+        """
 
     def get_idn(self) -> dict[str, str | None]:
         """
@@ -233,7 +234,7 @@ class Instrument(InstrumentBase, metaclass=instrument_meta_class):
         cls._instances.add(instance)
 
     @classmethod
-    def instances(cls: type[T]) -> list[T]:
+    def instances(cls: type[Self]) -> list[Self]:
         """
         Get all currently defined instances of this instrument class.
 
@@ -277,10 +278,12 @@ class Instrument(InstrumentBase, metaclass=instrument_meta_class):
 
     @overload
     @classmethod
-    def find_instrument(cls, name: str, instrument_class: type[T]) -> T: ...
+    def find_instrument[T: "Instrument"](
+        cls, name: str, instrument_class: type[T]
+    ) -> T: ...
 
     @classmethod
-    def find_instrument(
+    def find_instrument[T: "Instrument"](
         cls, name: str, instrument_class: type[T] | None = None
     ) -> T | Instrument:
         """
@@ -389,8 +392,10 @@ class Instrument(InstrumentBase, metaclass=instrument_meta_class):
         try:
             self.write_raw(cmd)
         except Exception as e:
-            inst = repr(self)
-            e.args = e.args + ("writing " + repr(cmd) + " to " + inst,)
+            e.args = (
+                *e.args,
+                f"writing {cmd!r} to {self!r}",
+            )
             raise e
 
     def write_raw(self, cmd: str) -> None:
@@ -434,8 +439,7 @@ class Instrument(InstrumentBase, metaclass=instrument_meta_class):
             return answer
 
         except Exception as e:
-            inst = repr(self)
-            e.args = e.args + ("asking " + repr(cmd) + " to " + inst,)
+            e.args = (*e.args, f"asking {cmd!r} to {self!r}")
             raise e
 
     def ask_raw(self, cmd: str) -> str:
@@ -455,7 +459,7 @@ class Instrument(InstrumentBase, metaclass=instrument_meta_class):
         )
 
 
-def find_or_create_instrument(
+def find_or_create_instrument[T: "Instrument"](
     instrument_class: type[T],
     name: str,
     *args: Any,
@@ -500,3 +504,16 @@ def find_or_create_instrument(
             instrument.connect_message()  # prints the message
 
     return instrument
+
+
+if not TYPE_CHECKING:
+    from typing import TypeVar
+
+    from qcodes.utils.deprecate import _make_deprecated_typevars_getattr
+
+    __getattr__ = _make_deprecated_typevars_getattr(
+        __name__,
+        {
+            "T": TypeVar("T", bound="Instrument"),
+        },
+    )

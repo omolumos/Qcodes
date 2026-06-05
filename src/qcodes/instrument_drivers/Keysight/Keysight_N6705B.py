@@ -9,7 +9,7 @@ from qcodes.instrument import (
 )
 
 if TYPE_CHECKING:
-    from typing_extensions import Unpack
+    from typing import Unpack
 
     from qcodes.parameters import Parameter
 
@@ -95,10 +95,6 @@ class KeysightN6705BChannel(InstrumentChannel):
         self.ch_name = name
 
 
-N6705BChannel = KeysightN6705BChannel
-"""Alias for backwards compatibility"""
-
-
 class KeysightN6705B(VisaInstrument):
     default_terminator = "\n"
 
@@ -125,9 +121,3 @@ class KeysightN6705B(VisaInstrument):
             "firmware": firmware,
         }
         return IDN
-
-
-class N6705B(KeysightN6705B):
-    """
-    Alias for backwards compatibility.
-    """

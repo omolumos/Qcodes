@@ -8,7 +8,6 @@ specify their signatures in terms of :mod:`ctypes` types.
 
 from __future__ import annotations
 
-import concurrent
 import concurrent.futures
 import ctypes
 import logging
@@ -32,9 +31,6 @@ RETURN_CODE = NewType("RETURN_CODE", ctypes.c_uint)
 
 
 # FUNCTIONS #
-T = TypeVar("T")
-
-
 def _api_call_task(
     lock: Lock, c_func: Callable[..., int], callback: Callable[[], None], *args: Any
 ) -> int:
@@ -44,7 +40,7 @@ def _api_call_task(
     return retval
 
 
-def _normalize_params(*args: T) -> list[T]:
+def _normalize_params[T](*args: T) -> list[T]:
     args_out: list[T] = []
     for arg in args:
         if isinstance(arg, ParameterBase):
@@ -94,7 +90,7 @@ def _convert_bytes_to_str(
 
 
 class Signature(NamedTuple):
-    return_type: type[Any] = RETURN_CODE
+    return_type: Any = RETURN_CODE
     argument_types: Sequence[type[Any]] = ()
 
 
@@ -104,9 +100,7 @@ class DllWrapperMeta(type):
     # Only allow a single instance per DLL path.
     _instances: WeakValueDictionary[str, Any] = WeakValueDictionary()
 
-    def __call__(  # pyright: ignore[reportIncompatibleMethodOverride]
-        cls, dll_path: str, *args: Any, **kwargs: Any
-    ) -> Any:
+    def __call__(cls, dll_path: str, *args: Any, **kwargs: Any) -> Any:
         api = cls._instances.get(dll_path, None)
         if api is not None:
             logger.debug(f"Using existing instance for DLL path {dll_path}.")
@@ -180,11 +174,12 @@ class WrappedDll(metaclass=DllWrapperMeta):
 
             ret_type = signature.return_type
             if ret_type is RETURN_CODE:
-                # since the output from NewType is type there
-                # is no way for the type checker to understand
+                # since RETURN_CODE is a NewType checking that
+                # ret_type is RETURN_CODE only narrows the type
+                # of it to type. The type checker therefore does not know
                 # that this type has a __supertype__ attribute
                 ret_type = (
-                    ret_type.__supertype__  # pyright: ignore[reportAttributeAccessIssue]
+                    ret_type.__supertype__  # type: ignore[attr-defined]
                 )
                 c_func.errcheck = _check_error_code
             elif ret_type in (
@@ -207,3 +202,13 @@ class WrappedDll(metaclass=DllWrapperMeta):
             *_normalize_params(*args),
         )
         return future.result()
+
+
+if not TYPE_CHECKING:
+    from qcodes.utils.deprecate import _make_deprecated_typevars_getattr
+
+    _deprecated_typevars: dict[str, TypeVar] = {
+        "T": TypeVar("T"),
+    }
+
+    __getattr__ = _make_deprecated_typevars_getattr(__name__, _deprecated_typevars)

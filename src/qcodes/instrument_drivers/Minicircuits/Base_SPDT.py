@@ -4,29 +4,28 @@ import logging
 import re
 from typing import TYPE_CHECKING
 
-from typing_extensions import deprecated
-
 from qcodes.instrument import (
     ChannelList,
     Instrument,
     InstrumentBaseKWArgs,
     InstrumentChannel,
 )
-from qcodes.utils import QCoDeSDeprecationWarning
 from qcodes.validators import Ints
 
 if TYPE_CHECKING:
-    from typing_extensions import Unpack
+    from typing import Unpack
 
     from qcodes.parameters import Parameter
 
 log = logging.getLogger(__name__)
 
 
-class MiniCircuitsSPDTSwitchChannelBase(InstrumentChannel):
+class MiniCircuitsSPDTSwitchChannelBase[TINSTR: "MiniCircuitsSPDTBase"](
+    InstrumentChannel[TINSTR]
+):
     def __init__(
         self,
-        parent: Instrument,
+        parent: TINSTR,
         name: str,
         channel_letter: str,
         **kwargs: Unpack[InstrumentBaseKWArgs],
@@ -73,14 +72,6 @@ class MiniCircuitsSPDTSwitchChannelBase(InstrumentChannel):
         raise NotImplementedError()
 
 
-@deprecated(
-    "Deprecated alias, use MiniCircuitsSPDTSwitchChannelBase.",
-    category=QCoDeSDeprecationWarning,
-)
-class SwitchChannelBase(MiniCircuitsSPDTSwitchChannelBase):
-    pass
-
-
 class MiniCircuitsSPDTBase(Instrument):
     """
     Base class for MiniCircuits SPDT Switch instruments.
@@ -100,7 +91,8 @@ class MiniCircuitsSPDTBase(Instrument):
             channel = self.CHANNEL_CLASS(self, f"channel_{c}", c)
             channels.append(channel)
             self.add_submodule(c, channel)
-        self.add_submodule("channels", channels.to_channel_tuple())
+        self.channels = self.add_submodule("channels", channels.to_channel_tuple())
+        """Channel list containing all channels of the switch"""
 
     def all(self, switch_to: int) -> None:
         for c in self.channels:
@@ -137,11 +129,3 @@ class MiniCircuitsSPDTBase(Instrument):
                 f" the model '{model}', it might not be supported"
             )
         return int(channels)
-
-
-@deprecated(
-    "Deprecated alias, use MiniCircuitsSPDTBase.",
-    category=QCoDeSDeprecationWarning,
-)
-class SPDT_Base(MiniCircuitsSPDTBase):
-    pass

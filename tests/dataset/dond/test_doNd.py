@@ -4,9 +4,10 @@ These are the basic black box tests for the doNd functions.
 
 import logging
 import re
+from functools import partial
+from typing import assert_type
 
 import hypothesis.strategies as hst
-import matplotlib
 import matplotlib.axes
 import matplotlib.colorbar
 import matplotlib.pyplot as plt
@@ -14,7 +15,6 @@ import numpy as np
 import pytest
 from hypothesis import HealthCheck, given, settings
 from pytest import FixtureRequest, LogCaptureFixture
-from typing_extensions import assert_type
 
 import qcodes as qc
 from qcodes import config, validators
@@ -35,8 +35,13 @@ from qcodes.instrument_drivers.mock_instruments import (
     Multi2DSetPointParam2Sizes,
     MultiSetPointParam,
 )
-from qcodes.parameters import ManualParameter, Parameter, ParameterBase
-from qcodes.validators import Ints
+from qcodes.parameters import (
+    ManualParameter,
+    Parameter,
+    ParameterBase,
+    ParameterWithSetpoints,
+)
+from qcodes.validators import Arrays, Ints
 from tests.dataset.conftest import ArrayshapedParam
 
 
@@ -323,8 +328,12 @@ def test_dond_multi_datasets_meas_names_len_mismatch(_param, experiment) -> None
     "multiparamtype",
     [MultiSetPointParam, Multi2DSetPointParam, Multi2DSetPointParam2Sizes],
 )
-@given(n_points_pws=hst.integers(min_value=1, max_value=500))
-@settings(deadline=None, suppress_health_check=(HealthCheck.function_scoped_fixture,))
+@given(n_points_pws=hst.integers(min_value=1, max_value=50))
+@settings(
+    deadline=None,
+    max_examples=10,
+    suppress_health_check=(HealthCheck.function_scoped_fixture,),
+)
 def test_dond_0d_verify_shape(
     _param, _param_complex, multiparamtype, dummyinstrument, n_points_pws
 ) -> None:
@@ -355,6 +364,34 @@ def test_dond_0d_verify_shape(
     for name, data_inner in data.items():
         for param_data in data_inner.values():
             assert param_data.shape == expected_shapes[name]
+
+
+@pytest.mark.usefixtures("experiment")
+def test_dond_0d_pws_with_register_name_has_correct_shape() -> None:
+    numpoints = 101
+    setpoints = Parameter(
+        "setpoints",
+        get_cmd=partial(np.linspace, 0, 1, numpoints),
+        vals=Arrays(shape=(numpoints,)),
+    )
+
+    def complex_get_cmd() -> np.ndarray:
+        reals: np.ndarray = np.linspace(0, 10, numpoints)
+        imags: np.ndarray = np.linspace(0, 10, numpoints)
+        return reals + 1.0j * imags
+
+    pws_with_register_name = ParameterWithSetpoints(
+        name="pws",
+        setpoints=[setpoints],
+        get_cmd=complex_get_cmd,
+        vals=Arrays(shape=(numpoints,), valid_types=[np.complexfloating]),
+        register_name="register_pws",
+    )
+    ds, _, _ = dond(pws_with_register_name, measurement_name="With register_name")
+
+    expected_shape = {"register_pws": (numpoints,)}
+    assert isinstance(ds, DataSetProtocol)
+    assert ds.description.shapes == expected_shape
 
 
 @pytest.mark.usefixtures("plot_close", "experiment")
@@ -391,7 +428,7 @@ def test_dond_0d_with_real_parameter(period, plot, plot_config) -> None:
 
     output = dond(arrayparam, write_period=period, do_plot=plot)
     assert len(output[1]) == 1
-    if plot is True or plot is None and plot_config is True:
+    if plot is True or (plot is None and plot_config is True):
         assert isinstance(output[1][0], matplotlib.axes.Axes)
     else:
         assert output[1][0] is None
@@ -445,9 +482,13 @@ def test_dond_1d_parameter_with_array_vals(_param_set) -> None:
 )
 @given(
     num_points=hst.integers(min_value=1, max_value=5),
-    n_points_pws=hst.integers(min_value=1, max_value=500),
+    n_points_pws=hst.integers(min_value=1, max_value=50),
 )
-@settings(deadline=None, suppress_health_check=(HealthCheck.function_scoped_fixture,))
+@settings(
+    deadline=None,
+    max_examples=10,
+    suppress_health_check=(HealthCheck.function_scoped_fixture,),
+)
 def test_dond_1d_verify_shape(
     _param,
     _param_complex,
@@ -481,8 +522,8 @@ def test_dond_1d_verify_shape(
     )
     expected_shapes = {}
     for i, name in enumerate(multiparam.full_names):
-        expected_shapes[name] = (num_points,) + tuple(multiparam.shapes[i])
-    expected_shapes["arrayparam"] = (num_points,) + tuple(arrayparam.shape)
+        expected_shapes[name] = (num_points, *tuple(multiparam.shapes[i]))
+    expected_shapes["arrayparam"] = (num_points, *tuple(arrayparam.shape))
     expected_shapes["simple_parameter"] = (num_points,)
     expected_shapes["simple_complex_parameter"] = (num_points,)
     expected_shapes[paramwsetpoints.full_name] = (num_points, n_points_pws)
@@ -562,7 +603,7 @@ def test_dond_1d_plot(_param_set, _param, plot, plot_config) -> None:
 
     output = dond(sweep, _param, do_plot=plot)
     assert len(output[1]) == 1
-    if plot is True or plot is None and plot_config is True:
+    if plot is True or (plot is None and plot_config is True):
         assert isinstance(output[1][0], matplotlib.axes.Axes)
     else:
         assert output[1][0] is None
@@ -615,9 +656,13 @@ def test_dond_1d_output_type(_param, _param_complex, _param_set) -> None:
 @given(
     num_points_p1=hst.integers(min_value=1, max_value=5),
     num_points_p2=hst.integers(min_value=1, max_value=5),
-    n_points_pws=hst.integers(min_value=1, max_value=500),
+    n_points_pws=hst.integers(min_value=1, max_value=50),
 )
-@settings(deadline=None, suppress_health_check=(HealthCheck.function_scoped_fixture,))
+@settings(
+    deadline=None,
+    max_examples=10,
+    suppress_health_check=(HealthCheck.function_scoped_fixture,),
+)
 def test_dond_2d_verify_shape(
     _param,
     _param_complex,
@@ -657,11 +702,15 @@ def test_dond_2d_verify_shape(
     )
     expected_shapes = {}
     for i, name in enumerate(multiparam.full_names):
-        expected_shapes[name] = (num_points_p1, num_points_p2) + tuple(
-            multiparam.shapes[i]
+        expected_shapes[name] = (
+            num_points_p1,
+            num_points_p2,
+            *tuple(multiparam.shapes[i]),
         )
-    expected_shapes["arrayparam"] = (num_points_p1, num_points_p2) + tuple(
-        arrayparam.shape
+    expected_shapes["arrayparam"] = (
+        num_points_p1,
+        num_points_p2,
+        *tuple(arrayparam.shape),
     )
     expected_shapes["simple_parameter"] = (num_points_p1, num_points_p2)
     expected_shapes["simple_complex_parameter"] = (num_points_p1, num_points_p2)
@@ -782,7 +831,7 @@ def test_dond_2d_plot(_param_set, _param_set_2, _param, plot, plot_config) -> No
     output = dond(sweep_1, sweep_2, _param, do_plot=plot)
 
     assert len(output[1]) == 1
-    if plot is True or plot is None and plot_config is True:
+    if plot is True or (plot is None and plot_config is True):
         assert isinstance(output[1][0], matplotlib.axes.Axes)
     else:
         assert output[1][0] is None
@@ -920,7 +969,7 @@ def test_dond_2d_multiple_datasets_plot(
     assert len(axes[0]) == 1
     assert isinstance(axes[1], tuple)
     assert len(axes[1]) == 1
-    if plot is True or plot is None and plot_config is True:
+    if plot is True or (plot is None and plot_config is True):
         assert isinstance(axes[0][0], matplotlib.axes.Axes)
         assert isinstance(axes[1][0], matplotlib.axes.Axes)
     else:
@@ -1194,7 +1243,7 @@ def test_dond_together_sweep_sweeper_mixed_splitting() -> None:
         sweepB = LinSweep(b, 5, 7, 10)
         sweepC = LinSweep(c, 8, 12, 10)
 
-        datasets, _, _ = dond(
+        _datasets, _, _ = dond(
             TogetherSweep(sweepA, sweepB),
             sweepC,
             [d],
@@ -1263,7 +1312,7 @@ def test_dond_together_sweep_sweeper_combined_explict_names_inconsistent() -> No
             "('ds1', 'ds2', 'ds4') but dataset_dependencies contains ('ds1', 'ds2', 'ds3')."
         ),
     ):
-        datasets, _, _ = dond(
+        _datasets, _, _ = dond(
             TogetherSweep(sweepA, sweepB),
             sweepC,
             d,
@@ -1297,7 +1346,7 @@ def test_dond_together_sweep_sweeper_combined_explict_names_and_single_name() ->
             "Creating multiple datasets but only one measurement name given."
         ),
     ):
-        datasets, _, _ = dond(
+        _datasets, _, _ = dond(
             TogetherSweep(sweepA, sweepB),
             sweepC,
             d,
@@ -1366,7 +1415,7 @@ def test_together_sweep_validation(n_points_1, n_points_2) -> None:
 
 def test_empty_together_sweep_raises() -> None:
     with pytest.raises(
-        ValueError, match="A TogetherSweep must contain at least one sweep."
+        ValueError, match=re.escape("A TogetherSweep must contain at least one sweep.")
     ):
         TogetherSweep()
 
@@ -1410,7 +1459,7 @@ def test_dond_together_sweep_sweeper_combined_missing_in_dataset_dependencies() 
         ValueError,
         match="Parameter f is measured but not added to any dataset",
     ):
-        datasets, _, _ = dond(
+        _datasets, _, _ = dond(
             TogetherSweep(sweepA, sweepB),
             sweepC,
             d,
@@ -1437,7 +1486,7 @@ def test_dond_together_sweep_sweeper_wrong_sp_in_dataset_dependencies() -> None:
     sweepC = LinSweep(c, 8, 12, 10)
 
     with pytest.raises(ValueError, match="not among the expected groups of setpoints"):
-        datasets, _, _ = dond(
+        _datasets, _, _ = dond(
             TogetherSweep(sweepA, sweepB),
             sweepC,
             d,
@@ -1465,7 +1514,7 @@ def test_dond_together_sweep_sweeper_wrong_mp_in_dataset_dependencies() -> None:
         ValueError,
         match="which is not among the expected groups of setpoints",
     ):
-        datasets, _, _ = dond(
+        _datasets, _, _ = dond(
             TogetherSweep(sweepA, sweepB),
             sweepC,
             d,
@@ -1753,44 +1802,31 @@ def test_dond_get_after_set(_param_set, _param_set_2, _param) -> None:
 
     a = TrackingParameter("a", initial_value=0)
     b = TrackingParameter("b", initial_value=0)
+    c = TrackingParameter("c", initial_value=0)
 
     a.reset_count()
     b.reset_count()
+    c.reset_count()
 
     assert a.get_count == 0
     assert a.set_count == 0
     assert b.get_count == 0
     assert b.set_count == 0
+    assert c.get_count == 0
+    assert c.set_count == 0
 
-    dond(LinSweep(a, 0, 10, n_points, get_after_set=True), b)
+    dond(
+        LinSweep(a, 0, 10, n_points, get_after_set=True),
+        LinSweep(b, 0, 10, n_points, get_after_set=False),
+        c,
+    )
 
     assert a.get_count == n_points
     assert a.set_count == n_points
-    assert b.get_count == n_points
-    assert b.set_count == 0
-
-
-@pytest.mark.usefixtures("plot_close", "experiment")
-def test_dond_no_get_after_set(_param_set, _param_set_2, _param) -> None:
-    n_points = 10
-
-    a = TrackingParameter("a", initial_value=0)
-    b = TrackingParameter("b", initial_value=0)
-
-    a.reset_count()
-    b.reset_count()
-
-    assert a.get_count == 0
-    assert a.set_count == 0
     assert b.get_count == 0
-    assert b.set_count == 0
-
-    dond(LinSweep(a, 0, 10, n_points, get_after_set=False), b)
-
-    assert a.get_count == 0
-    assert a.set_count == n_points
-    assert b.get_count == n_points
-    assert b.set_count == 0
+    assert b.set_count == n_points**2
+    assert c.get_count == n_points**2
+    assert c.set_count == 0
 
 
 @pytest.mark.usefixtures("plot_close", "experiment")

@@ -9,7 +9,7 @@ from qcodes.instrument import VisaInstrument, VisaInstrumentKWArgs
 from qcodes.parameters import ArrayParameter, ParamRawDataType
 
 if TYPE_CHECKING:
-    from typing_extensions import Unpack
+    from typing import Unpack
 
     from qcodes.parameters import Parameter
 
@@ -280,13 +280,12 @@ class HP8753D(VisaInstrument):
 
         with self.timeout.set_to(new_timeout):
             log.debug(
-                f"Making {N} blocking sweeps."
-                f" Setting VISA timeout to {new_timeout} s."
+                f"Making {N} blocking sweeps. Setting VISA timeout to {new_timeout} s."
             )
 
             self.ask(f"OPC?;NUMG{N}")
 
-    def invalidate_trace(self, cmd: str, value: float | int | str) -> None:
+    def invalidate_trace(self, cmd: str, value: float | str) -> None:
         """
         Wrapper for set_cmds that make the trace not ready
         """

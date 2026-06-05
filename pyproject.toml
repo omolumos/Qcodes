@@ -1,6 +1,6 @@
 [build-system]
 requires = [
-    "setuptools >= 68.1.0",
+    "setuptools >= 77.0.0",
     "versioningit >= 2.2.1",
 ]
 build-backend = 'setuptools.build_meta'
@@ -12,55 +12,44 @@ description = "Python-based data acquisition framework developed by the Copenhag
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering",
 ]
-license = {text = "MIT"}
-requires-python = ">=3.10"
+license = "MIT"
+readme = "README.rst"
+requires-python = ">=3.12"
 dependencies = [
     "broadbean>=0.11.0",
-    "h5netcdf>=0.14.1",
-    "h5py>=3.6.0",
+    "h5netcdf>=1.3.0",
+    "h5py>=3.10.0",
     "ipywidgets>=8.0.0,<9.0.0",
-    "ipykernel>=6.6.0", # implicitly required by ipywidgets >=8.0.5
+    "ipykernel>=6.12.0", # implicitly required by ipywidgets >=8.0.5
     "jsonschema>=4.9.0",
-    "matplotlib>=3.5.0",
-    "numpy>=1.22.4",
+    "matplotlib>=3.8.0",
+    "networkx>=3.1",
+    "numpy>=1.26.0",
     "packaging>=20.0",
-    "pandas>=1.4.0",
-    "pyarrow>=11.0.0", # will become a requirement of pandas. Installing explicitly silences a warning
-    "pyvisa>=1.11.0, <1.15.0",
+    "pandas>=2.1.1",
+    "pyarrow>=14.0.0", # will become a requirement of pandas. Installing explicitly silences a warning
+    "pyvisa>=1.12.0, <1.17.0",
     "ruamel.yaml>=0.16.0,!=0.16.6",
     "tabulate>=0.9.0",
     "typing_extensions>=4.6.0",
     "tqdm>=4.59.0",
-    "uncertainties>=3.1.4",
+    "uncertainties>=3.2.0",
     "versioningit>=2.2.1",
     "websockets>=11.0",
-    "wrapt>=1.14.0; python_version < '3.12'",
-    "wrapt>=1.16.0; python_version >= '3.12'",
-    "xarray>=2022.06.0",
+    "xarray>=2023.08.0",
     "cf_xarray>=0.8.4",
-    "opentelemetry-api>=1.15.0",
-    "pillow>=9.0.0",
+    "opentelemetry-api>=1.17.0",
+    "pillow>=10.2.0",
     "dask>=2022.1.0", # we are making use of xarray features that requires dask implicitly
-    # transitive dependencies. We list these explicitly to",
-    # ensure that we always use versions that do not have",
-    # known security vulnerabilities",
-    "tornado>=6.3.3",
-    "ipython>=8.10.0",
 ]
 
 dynamic = ["version"]
-
-[project.readme]
-file = "README.rst"
-content-type = "text/x-rst"
 
 [project.urls]
 Homepage = "https://github.com/microsoft/Qcodes"
@@ -71,33 +60,33 @@ Changelog = "https://microsoft.github.io/Qcodes/changes/index.html"
 
 [project.optional-dependencies]
 zurichinstruments = ["zhinst-qcodes>=0.3"]
+minicircuits_usb_spdt = ["pythonnet>3.0.4"]
 loop = ["qcodes_loop>=0.1.2"]
 test = [
-    "coverage[toml]>=6.0.0",
-    "deepdiff>=5.0.2",
-    "hypothesis>=6.85.0",
-    "lxml>=4.8.0",
+    "coverage[toml]>=7.10.5",
+    "deepdiff>=8.6.1",
+    "hypothesis>=6.130.0",
+    "lxml>=4.9.4",
     "lxml-stubs>=0.4.0",
-    "mypy>=0.971",
+    "mypy>=1.20.0",
     "pandas-stubs>=1.2.0.1",
-    "pytest>=7.2.0",
-    "pytest-asyncio>=0.19.0",
-    "pytest-cov>=3.0.0",
-    "pytest-mock>=3.0.0",
-    "pytest-rerunfailures>=10.0",
-    "pytest-xdist>=2.5.0",
+    "pytest>=8.2.0",
+    "pytest-asyncio>=0.24.0",
+    "pytest-cov>=5.0.0",
+    "pytest-mock>=3.13.0",
+    "pytest-rerunfailures>=14.0",
+    "pytest-xdist>=3.6.1",
     "PyVisa-sim>=0.6.0",
     "sphinx>=4.5.0",  # sphinx extension tests
     "types-jsonschema>=4.16.0",
+    "types-networkx >= 3.6.1.20260512", # minimum version required for generic data types in graph
     "types_requests>=0.1.8",
-    "types-setuptools>=57.0.0",
     "types-tabulate>=0.1.0",
     "types-tqdm>=4.64.6",
     "types_pywin32>=305.0.0.7",
     "qcodes_loop>=0.1.1",
     "zhinst.qcodes>=0.5", # typecheck zhinst driver alias
     "libcst>=1.2.0", # refactor tests
-    "jinja2>=3.1.3", # transitive dependency pin due to cve in earlier version
 ]
 docs = [
     "autodocsumm>=0.2.9",
@@ -108,11 +97,11 @@ docs = [
     "sphinx-issues>=3.0.1",
     "sphinx-jsonschema>=1.19.1",
     "furo>=2024.8.6",
-    "sphinxcontrib-towncrier>=0.3.0a0",
-    "towncrier>=22.8.0,<24.0.0", #  sphinxcontrib-towncrier does not yet support latest
-    "scipy>=1.8.0", # examples using scipy
+    "sphinxcontrib-towncrier>=0.5.0a0",
+    "towncrier>=24.8.0,<26.0.0", #  sphinxcontrib-towncrier is likely to break with new versions
+    "scipy>=1.12.0", # examples using scipy
     "qcodes_loop>=0.1.1", # legacy dataset import examples
-    "jinja2>=3.1.3", # transitive dependency pin due to cve in earlier version
+    "intersphinx_registry>=0.2603.16"
 ]
 refactor = [
     "libcst>=1.2.0"
@@ -127,20 +116,19 @@ qcodes-dynacool-server = "qcodes.instrument_drivers.QuantumDesign.DynaCoolPPMS.p
 log_exported_ds = "qcodes.extensions:log_dataset_export_info"
 
 [tool.coverage.run]
+source_pkgs = ["qcodes"]
 omit = [
     "src/qcodes/__init__.py",
     "*/__init__.py",
 ]
-[tool.coverage.report]
-exclude_lines = [
-    "pragma: no cover",
-    "if TYPE_CHECKING:",
-]
+disable_warnings = ["module-not-measured"]
+# this warning is triggered when pytest-cov is used together with pytest-xdist
+# https://github.com/pytest-dev/pytest-cov/issues/693
+# coverage however, still seems to work fine.
 
 [tool.mypy]
 strict_optional = true
 show_column_numbers = true
-plugins = "numpy.typing.mypy_plugin"
 show_error_codes = true
 enable_error_code = "ignore-without-code"
 # strict confic. Eventually we would like to
@@ -150,7 +138,7 @@ warn_unused_configs = true
 # waiting for variadic generics so we
 # can type numpy array constructors
 disallow_any_generics = false
-# we subclass non typed classes (from ipython / wrapt)
+# we subclass non typed classes (from ipython)
 disallow_subclassing_any = false
 # we are calling into untyped code from 3th parties
 disallow_untyped_calls = false
@@ -171,7 +159,6 @@ strict_equality = true
 [[tool.mypy.overrides]]
 module = [
     "tests.*",
-    "qcodes.instrument.mockers.ami430",
     "qcodes.instrument_drivers.Harvard.*",
     "qcodes.instrument_drivers.Keysight.keysightb1500.message_builder.*",
 ]
@@ -180,7 +167,6 @@ disallow_incomplete_defs = false
 
 # these are packages that we import
 # but don't have installed by default
-# ruamel https://github.com/python/mypy/issues/12664
 [[tool.mypy.overrides]]
 module = [
     "clr",
@@ -188,9 +174,6 @@ module = [
     "mcl_RF_Switch_Controller64",
     "mcl_RF_Switch_Controller_NET45",
     "pywinusb.*",
-    "ruamel",
-    "spyder.utils.site",
-    "spyder_kernels.customize",
     "System.IO",
 ]
 ignore_missing_imports = true
@@ -202,15 +185,30 @@ ignore = [
     ]
 reportMissingTypeStubs = true
 reportDeprecated = true
-stubPath = "typings/stubs"
 
-typeCheckingMode = "standard"
+typeCheckingMode = "strict"
+reportUnknownVariableType = "none"
+reportPrivateUsage = "none"
+reportUnknownMemberType = "none"
+reportUnknownParameterType = "none"
+reportMissingTypeArgument = "none"
+reportMissingParameterType = "none"
+reportUnknownArgumentType = "none"
+reportUnusedFunction = "none"
+reportUnusedImport = "none"
+reportUnknownLambdaType = "none"
+reportUnnecessaryIsInstance = "none"
+reportUntypedNamedTuple = "none"
+reportUnnecessaryComparison = "none"
+reportConstantRedefinition = "none"
+reportUnusedClass = "none"
+reportUnnecessaryCast = "none"  # mypy already checks this. If it fails for pyright its because mypy requires it
+reportUnnecessaryContains = "none"
 
 [tool.pytest.ini_options]
 minversion = "7.2"
-junit_family = "legacy"
 testpaths = "tests"
-addopts = "-n auto --dist=loadfile"
+addopts = "-n auto --dist=loadfile --cov-config=pyproject.toml"
 asyncio_default_fixture_loop_scope = "function"
 markers = "serial"
 
@@ -219,21 +217,23 @@ markers = "serial"
 # and error on all other warnings
 filterwarnings = [
     'error',
-    'ignore:Deprecated call to `pkg_resources\.declare_namespace:DeprecationWarning',  # google, sphinxcontrib
-    'ignore:pkg_resources is deprecated as an API:DeprecationWarning', # pyvisa-sim
-    'ignore:open_binary is deprecated:DeprecationWarning', # pyvisa-sim
-    'ignore:datetime.datetime.utcfromtimestamp\(\) is deprecated and scheduled for removal in a future version:DeprecationWarning', # tqdm dateutil
-    'ignore:Jupyter is migrating its paths to use standard platformdirs:DeprecationWarning', # jupyter
-    'ignore:Parsing dates involving a day of month without a year specified is ambiguious:DeprecationWarning', # ipykernel 3.13+
-    'ignore:unclosed database in:ResourceWarning' # internal should be fixed
+    'ignore:unclosed database in:ResourceWarning', # internal should be fixed
+    'ignore:unclosed\ <socket\.socket:ResourceWarning', # not clear from where this is coming
 ]
 
 [tool.ruff]
 
 extend-include = ["*.ipynb"]
-extend-exclude = ["typings"]
+# tests and docs are not packages so it's
+# fine that init is missing and we therefor
+# mark them as namespace packages
+namespace-packages = ["tests", "docs"]
 
 [tool.ruff.lint]
+
+preview = true
+explicit-preview-rules = true
+
 # Enable Pyflakes `E` and `F` codes by default.
 # UP pyupgrade
 # PT025 invalid use of pytest fixtures in other fixtures
@@ -244,56 +244,31 @@ extend-exclude = ["typings"]
 # TID253 banned-module-level-imports
 # W pydocstyle
 # PLx pylint
-select = ["E", "F", "PT025", "UP","RUF008", "RUF010", "RUF012", "RUF100", "RUF101", "RUF200", "I", "G", "ISC", "TID253", "NPY", "PLE", "PLR", "PLC", "PLW", "W","D214", "D300", "D402", "D403", "D405", "D410", "D411", "D412", "D413", "D414", "D416", "D417", "D418", "D419", "TCH"]
+select = [
+    "E", "F", "PT025", "UP", "RUF", "YTT", "INP",
+    "I", "G", "ISC", "TID253", "NPY", "PLE",
+    "PLR", "PLC", "PLW", "W",
+    "D214", "D300", "D402", "D403", "D405", "D410", "D411", "D412", "D413", "D414", "D416", "D417", "D418", "D419",
+    "TC", "PYI",
+    "RUF027", "PYI059", # these are preview rules that are not yet stable but explicitly enabled.
+    ]
 # G004 We have a lot of use of f strings in log messages
 # so disable that lint for now
-# NPY002 We have a lot of use of the legacy
-# random number generator. Eventually we should port this
-# code.
 # PLxxxx are pylint lints that generate a fair amount of warnings
 # it may be worth fixing some or these in the future
-# UP038 this can result in slower code so we ignore it
-ignore = ["E501", "G004", "NPY002", "PLR2004", "PLR0913", "PLR0911", "PLR0912", "PLR0915", "PLW0602", "PLW0603", "PLW2901", "UP038"]
+# PYI036 disable until https://github.com/astral-sh/ruff/issues/9794 is fixed
+ignore = ["E501", "G004", "PLR2004", "PLR0913", "PLR0911", "PLR0912", "PLR0915", "PLW0602", "PLW0603", "PLW2901", "PYI036"]
+
+# we want to explicitly use the micro symbol
+# not the greek letter
+allowed-confusables = ["µ"]
+
 
 [tool.ruff.lint.isort]
 
 known-first-party = ["qcodes"]
 
 [tool.ruff.lint.per-file-ignores]
-# deprecated modules left
-# for backwards compatibility
-"src/qcodes/utils/validators.py" = ["F401"]
-"src/qcodes/utils/threading.py" = ["F401"]
-"src/qcodes/utils/plotting.py" = ["F401"]
-"src/qcodes/utils/metadata.py" = ["F401"]
-"src/qcodes/utils/helpers.py" = ["F401"]
-"src/qcodes/instrument_drivers/AimTTi/AimTTi_PL601P_channels.py" = ["F401"]
-"src/qcodes/instrument_drivers/tektronix/Keithley_6500.py" = ["F401"]
-"src/qcodes/instrument_drivers/tektronix/Keithley_2600_channels.py" = ["F401"]
-"src/qcodes/instrument_drivers/tektronix/Keithley_2450.py" = ["F401"]
-"src/qcodes/instrument_drivers/tektronix/keithley_7510.py" = ["F401"]
-"src/qcodes/instrument_drivers/signal_hound/USB_SA124B.py" = ["F401"]
-"src/qcodes/instrument_drivers/rohde_schwarz/RTE1000.py" = ["F401"]
-"src/qcodes/instrument_drivers/rigol/DS4000.py" = ["F401"]
-"src/qcodes/instrument_drivers/rigol/DG4000.py" = ["F401"]
-"src/qcodes/instrument_drivers/rigol/DP832.py" = ["F401"]
-"src/qcodes/instrument_drivers/rigol/DP831.py" = ["F401"]
-"src/qcodes/instrument_drivers/rigol/DP821.py" = ["F401"]
-"src/qcodes/instrument_drivers/rigol/DS1074Z.py" = ["F401"]
-"src/qcodes/instrument_drivers/rigol/DG1062.py" = ["F401"]
-"src/qcodes/instrument_drivers/devices.py" = ["F401"]
-"src/qcodes/instrument_drivers/basel/sp983c_remote.py" = ["F401"]
-"src/qcodes/instrument_drivers/Lakeshore/Model_325.py" = ["F401"]
-"src/qcodes/instrument_drivers/Lakeshore/Model_336.py" = ["F401"]
-"src/qcodes/instrument_drivers/Lakeshore/Model_372.py" = ["F401"]
-"src/qcodes/instrument_drivers/Minicircuits/RUDAT_13G_90.py" = ["F401"]
-"src/qcodes/instrument_drivers/HP/HP8133A.py" = ["F401"]
-"src/qcodes/instrument_drivers/HP/HP8753D.py" = ["F401"]
-"src/qcodes/instrument_drivers/Keysight/N9030B.py" = ["F401"]
-
-"src/qcodes/instrument_drivers/Keysight/KtM960x.py" = ["F405"]
-"src/qcodes/instrument_drivers/Keysight/KtMAwg.py" = ["F405"]
-
 # TID253 these imports are fine at module level
 # in tests and examples
 "docs/*" = ["TID253"]
@@ -303,7 +278,9 @@ known-first-party = ["qcodes"]
 # There modules are relatively slow to import
 # and only required in specific places so
 # don't import them at module level
-banned-module-level-imports = ["xarray", "pandas", "opencensus", "tqdm.dask", "dask", "matplotlib", "IPython"]
+banned-module-level-imports = [
+    "xarray", "cf_xarray","pandas", "opencensus", "tqdm.dask", "dask",
+    "matplotlib", "IPython", "ruamel", "tabulate", "h5netcdf", "PIL", "qcodes_loop"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
@@ -337,7 +314,11 @@ name = "Improved Drivers:"
 name = "Under the hood:"
 
 [tool.versioningit]
-default-version = "0.0"
+# we hard code the default version to match a development version
+# due to
+# https://github.com/orgs/community/discussions/163397#discussioncomment-13888710
+default-version = "0.54.0dev+Unknown"
+
 
 [tool.versioningit.format]
 distance = "{next_version}.dev{distance}+{branch}.{vcs}{rev}"

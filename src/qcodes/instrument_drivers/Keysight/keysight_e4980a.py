@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from packaging import version
 from pyvisa.errors import VisaIOError
@@ -23,8 +23,7 @@ from qcodes.validators import Bool, Enum, Ints, Numbers
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-
-    from typing_extensions import Unpack
+    from typing import Unpack
 
 
 class KeysightE4980AMeasurementPair(MultiParameter):
@@ -71,10 +70,6 @@ class KeysightE4980AMeasurementPair(MultiParameter):
 
     def get_raw(self) -> tuple[ParamRawDataType, ...]:
         return self.value
-
-
-MeasurementPair = KeysightE4980AMeasurementPair
-"Alias for backwards compatibility"
 
 
 class KeysightE4980AMeasurements:
@@ -145,10 +140,6 @@ class KeysightE4980AMeasurements:
     VDID = KeysightE4980AMeasurementPair("VDID", ("voltage", "current"), ("V", "A"))
 
 
-E4980AMeasurements = KeysightE4980AMeasurements
-"Alias for backwards compatibility"
-
-
 class KeysightE4980ACorrection(InstrumentChannel):
     """
     Module for correction settings.
@@ -193,10 +184,6 @@ class KeysightE4980ACorrection(InstrumentChannel):
             docstring="Enables or disable SHORT correction.",
         )
         """Enables or disable SHORT correction."""
-
-
-Correction4980A = KeysightE4980ACorrection
-"Alias for backwards compatibility"
 
 
 class KeysightE4980A(VisaInstrument):
@@ -273,8 +260,7 @@ class KeysightE4980A(VisaInstrument):
             set_cmd=self._set_voltage_level,
             unit="V",
             vals=self._v_level_range,
-            docstring="Gets and sets the AC bias voltage level for measurement "
-            "signal.",
+            docstring="Gets and sets the AC bias voltage level for measurement signal.",
         )
         """Gets and sets the AC bias voltage level for measurement signal."""
 
@@ -372,14 +358,13 @@ class KeysightE4980A(VisaInstrument):
         )
         """This parameter tracks the signal mode which is being set."""
 
-        self.add_submodule("_correction", KeysightE4980ACorrection(self, "correction"))
+        self.correction: KeysightE4980ACorrection = self.add_submodule(
+            "correction", KeysightE4980ACorrection(self, "correction")
+        )
+        """Correction submodule"""
+
         self._set_signal_mode_on_driver_initialization()
         self.connect_message()
-
-    @property
-    def correction(self) -> KeysightE4980ACorrection:
-        submodule = self.submodules["_correction"]
-        return cast(KeysightE4980ACorrection, submodule)
 
     @property
     def measure_impedance(self) -> KeysightE4980AMeasurementPair:

@@ -6,6 +6,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+import numpy.typing as npt
 
 from qcodes.instrument import (
     ChannelList,
@@ -26,8 +27,7 @@ from qcodes.validators import Sequence as ValidatorSequence
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Sequence
-
-    from typing_extensions import Unpack
+    from typing import Unpack
 
 log = logging.getLogger(__name__)
 
@@ -59,6 +59,8 @@ class MockParabola(DummyBase):
     def __init__(self, name: str, **kwargs: Unpack[InstrumentBaseKWArgs]):
         super().__init__(name, **kwargs)
 
+        self._rng = np.random.default_rng()
+
         # Instrument parameters
         for parname in ["x", "y", "z"]:
             self.add_parameter(
@@ -71,7 +73,7 @@ class MockParabola(DummyBase):
                 set_cmd=None,
             )
 
-        self.add_parameter(
+        self.noise: Parameter = self.add_parameter(
             "noise",
             unit="a.u.",
             label="white noise amplitude",
@@ -81,18 +83,23 @@ class MockParabola(DummyBase):
             get_cmd=None,
             set_cmd=None,
         )
+        """Parameter noise"""
 
-        self.add_parameter("parabola", unit="a.u.", get_cmd=self._measure_parabola)
-        self.add_parameter(
+        self.parabola: Parameter = self.add_parameter(
+            "parabola", unit="a.u.", get_cmd=self._measure_parabola
+        )
+        """Parameter parabola"""
+        self.skewed_parabola: Parameter = self.add_parameter(
             "skewed_parabola", unit="a.u.", get_cmd=self._measure_skewed_parabola
         )
+        """Parameter skewed_parabola"""
 
     def _measure_parabola(self) -> float:
         return (
             self.x.get() ** 2
             + self.y.get() ** 2
             + self.z.get() ** 2
-            + self.noise.get() * np.random.rand(1)
+            + self.noise.get() * self._rng.random()
         )
 
     def _measure_skewed_parabola(self) -> float:
@@ -101,7 +108,7 @@ class MockParabola(DummyBase):
         """
         return (self.x.get() ** 2 + self.y.get() ** 2 + self.z.get() ** 2) * (
             1 + abs(self.y.get() - self.x.get())
-        ) + self.noise.get() * np.random.rand(1)
+        ) + self.noise.get() * self._rng.random()
 
 
 class MockMetaParabola(InstrumentBase):
@@ -130,18 +137,23 @@ class MockMetaParabola(InstrumentBase):
         # Instrument parameters
         for parname in ["x", "y", "z"]:
             self.parameters[parname] = getattr(mock_parabola_inst, parname)
-        self.add_parameter(
+        self.gain: Parameter = self.add_parameter(
             "gain",
             parameter_class=Parameter,
             initial_value=1,
             get_cmd=None,
             set_cmd=None,
         )
+        """Parameter gain"""
 
-        self.add_parameter("parabola", unit="a.u.", get_cmd=self._get_parabola)
-        self.add_parameter(
+        self.parabola: Parameter = self.add_parameter(
+            "parabola", unit="a.u.", get_cmd=self._get_parabola
+        )
+        """Parameter parabola"""
+        self.skewed_parabola: Parameter = self.add_parameter(
             "skewed_parabola", unit="a.u.", get_cmd=self._get_skew_parabola
         )
+        """Parameter skewed_parabola"""
 
     def _get_parabola(self) -> float:
         val = self.mock_parabola_inst.parabola.get()
@@ -247,6 +259,7 @@ class DummyAttrInstrument(DummyBase):
 class DmmExponentialParameter(Parameter):
     def __init__(self, name: str, **kwargs: Any):
         super().__init__(name, **kwargs)
+        self._rng = np.random.default_rng()
         self._ed = self._exponential_decay(5, 0.2)
         next(self._ed)
 
@@ -265,14 +278,13 @@ class DmmExponentialParameter(Parameter):
         mylogger.debug("Getting raw value of parameter: %s as %s", self.full_name, val)
         return val
 
-    @staticmethod
-    def _exponential_decay(a: float, b: float) -> Generator[float, float, None]:
+    def _exponential_decay(self, a: float, b: float) -> Generator[float, float, None]:
         """
         Yields a*exp(-b*x) where x is put in
         """
         x = 0.0
         while True:
-            x = yield a * np.exp(-b * x) + 0.02 * a * np.random.randn()
+            x = yield a * np.exp(-b * x) + 0.02 * a * self._rng.standard_normal()
 
 
 class DmmGaussParameter(Parameter):
@@ -282,6 +294,7 @@ class DmmGaussParameter(Parameter):
         self.y0 = 0.2
         self.sigma = 0.25
         self.noise: float = 0.0005
+        self._rng = np.random.default_rng()
         self._gauss = self._gauss_model()
         next(self._gauss)
 
@@ -314,7 +327,7 @@ class DmmGaussParameter(Parameter):
         x = 0.0
         y = 0.0
         while True:
-            noise = np.random.randn() * self.noise
+            noise = self._rng.standard_normal() * self.noise
             (x, y) = yield float(gauss_2d(x, y) + noise)
 
 
@@ -327,7 +340,7 @@ class DummyInstrumentWithMeasurement(DummyBase):
     ):
         super().__init__(name=name, **kwargs)
         self._setter_instr = setter_instr
-        self.add_parameter(
+        self.v1: DmmExponentialParameter = self.add_parameter(
             "v1",
             parameter_class=DmmExponentialParameter,
             initial_value=0,
@@ -337,7 +350,8 @@ class DummyInstrumentWithMeasurement(DummyBase):
             get_cmd=None,
             set_cmd=None,
         )
-        self.add_parameter(
+        """Parameter v1"""
+        self.v2: DmmGaussParameter = self.add_parameter(
             "v2",
             parameter_class=DmmGaussParameter,
             initial_value=0,
@@ -347,6 +361,7 @@ class DummyInstrumentWithMeasurement(DummyBase):
             get_cmd=None,
             set_cmd=None,
         )
+        """Parameter v2"""
 
 
 class DummyChannel(InstrumentChannel):
@@ -356,7 +371,7 @@ class DummyChannel(InstrumentChannel):
 
     def __init__(
         self,
-        parent: Instrument,
+        parent: InstrumentBase,
         name: str,
         channel: str,
         **kwargs: Unpack[InstrumentBaseKWArgs],
@@ -366,7 +381,7 @@ class DummyChannel(InstrumentChannel):
         self._channel = channel
 
         # Add the various channel parameters
-        self.add_parameter(
+        self.temperature: Parameter = self.add_parameter(
             "temperature",
             parameter_class=Parameter,
             initial_value=0,
@@ -376,34 +391,45 @@ class DummyChannel(InstrumentChannel):
             get_cmd=None,
             set_cmd=None,
         )
+        """Parameter temperature"""
 
-        self.add_parameter(
+        self.dummy_multi_parameter: MultiSetPointParam = self.add_parameter(
             name="dummy_multi_parameter", parameter_class=MultiSetPointParam
         )
+        """Parameter dummy_multi_parameter"""
 
-        self.add_parameter(
+        self.dummy_scalar_multi_parameter: MultiScalarParam = self.add_parameter(
             name="dummy_scalar_multi_parameter", parameter_class=MultiScalarParam
         )
+        """Parameter dummy_scalar_multi_parameter"""
 
-        self.add_parameter(
+        self.dummy_2d_multi_parameter: Multi2DSetPointParam = self.add_parameter(
             name="dummy_2d_multi_parameter", parameter_class=Multi2DSetPointParam
         )
+        """Parameter dummy_2d_multi_parameter"""
 
-        self.add_parameter(
-            name="dummy_2d_multi_parameter_2",
-            parameter_class=Multi2DSetPointParam2Sizes,
+        self.dummy_2d_multi_parameter_2: Multi2DSetPointParam2Sizes = (
+            self.add_parameter(
+                name="dummy_2d_multi_parameter_2",
+                parameter_class=Multi2DSetPointParam2Sizes,
+            )
         )
+        """Parameter dummy_2d_multi_parameter_2"""
 
-        self.add_parameter(
+        self.dummy_array_parameter: ArraySetPointParam = self.add_parameter(
             name="dummy_array_parameter", parameter_class=ArraySetPointParam
         )
+        """Parameter dummy_array_parameter"""
 
-        self.add_parameter(
-            name="dummy_complex_array_parameter",
-            parameter_class=ComplexArraySetPointParam,
+        self.dummy_complex_array_parameter: ComplexArraySetPointParam = (
+            self.add_parameter(
+                name="dummy_complex_array_parameter",
+                parameter_class=ComplexArraySetPointParam,
+            )
         )
+        """Parameter dummy_complex_array_parameter"""
 
-        self.add_parameter(
+        self.dummy_start: Parameter = self.add_parameter(
             "dummy_start",
             initial_value=0,
             unit="some unit",
@@ -412,8 +438,9 @@ class DummyChannel(InstrumentChannel):
             get_cmd=None,
             set_cmd=None,
         )
+        """Parameter dummy_start"""
 
-        self.add_parameter(
+        self.dummy_stop: Parameter = self.add_parameter(
             "dummy_stop",
             initial_value=100,
             unit="some unit",
@@ -422,8 +449,9 @@ class DummyChannel(InstrumentChannel):
             get_cmd=None,
             set_cmd=None,
         )
+        """Parameter dummy_stop"""
 
-        self.add_parameter(
+        self.dummy_n_points: Parameter = self.add_parameter(
             "dummy_n_points",
             initial_value=101,
             unit="",
@@ -431,8 +459,9 @@ class DummyChannel(InstrumentChannel):
             get_cmd=None,
             set_cmd=None,
         )
+        """Parameter dummy_n_points"""
 
-        self.add_parameter(
+        self.dummy_start_2: Parameter = self.add_parameter(
             "dummy_start_2",
             initial_value=0,
             unit="some unit",
@@ -441,8 +470,9 @@ class DummyChannel(InstrumentChannel):
             get_cmd=None,
             set_cmd=None,
         )
+        """Parameter dummy_start_2"""
 
-        self.add_parameter(
+        self.dummy_stop_2: Parameter = self.add_parameter(
             "dummy_stop_2",
             initial_value=100,
             unit="some unit",
@@ -451,8 +481,9 @@ class DummyChannel(InstrumentChannel):
             get_cmd=None,
             set_cmd=None,
         )
+        """Parameter dummy_stop_2"""
 
-        self.add_parameter(
+        self.dummy_n_points_2: Parameter = self.add_parameter(
             "dummy_n_points_2",
             initial_value=101,
             unit="",
@@ -460,8 +491,9 @@ class DummyChannel(InstrumentChannel):
             get_cmd=None,
             set_cmd=None,
         )
+        """Parameter dummy_n_points_2"""
 
-        self.add_parameter(
+        self.dummy_sp_axis: GeneratedSetPoints = self.add_parameter(
             "dummy_sp_axis",
             unit="some unit",
             label="Dummy sp axis",
@@ -471,8 +503,9 @@ class DummyChannel(InstrumentChannel):
             numpointsparam=self.dummy_n_points,
             vals=Arrays(shape=(self.dummy_n_points,)),
         )
+        """Parameter dummy_sp_axis"""
 
-        self.add_parameter(
+        self.dummy_sp_axis_2: GeneratedSetPoints = self.add_parameter(
             "dummy_sp_axis_2",
             unit="some unit",
             label="Dummy sp axis",
@@ -482,26 +515,33 @@ class DummyChannel(InstrumentChannel):
             numpointsparam=self.dummy_n_points_2,
             vals=Arrays(shape=(self.dummy_n_points_2,)),
         )
+        """Parameter dummy_sp_axis_2"""
 
-        self.add_parameter(
-            name="dummy_parameter_with_setpoints",
-            label="Dummy Parameter with Setpoints",
-            unit="some other unit",
-            setpoints=(self.dummy_sp_axis,),
-            vals=Arrays(shape=(self.dummy_n_points,)),
-            parameter_class=DummyParameterWithSetpoints1D,
+        self.dummy_parameter_with_setpoints: DummyParameterWithSetpoints1D = (
+            self.add_parameter(
+                name="dummy_parameter_with_setpoints",
+                label="Dummy Parameter with Setpoints",
+                unit="some other unit",
+                setpoints=(self.dummy_sp_axis,),
+                vals=Arrays(shape=(self.dummy_n_points,)),
+                parameter_class=DummyParameterWithSetpoints1D,
+            )
         )
+        """Parameter dummy_parameter_with_setpoints"""
 
-        self.add_parameter(
-            name="dummy_parameter_with_setpoints_2d",
-            label="Dummy Parameter with Setpoints",
-            unit="some other unit",
-            setpoints=(self.dummy_sp_axis, self.dummy_sp_axis_2),
-            vals=Arrays(shape=(self.dummy_n_points, self.dummy_n_points_2)),
-            parameter_class=DummyParameterWithSetpoints2D,
+        self.dummy_parameter_with_setpoints_2d: DummyParameterWithSetpoints2D = (
+            self.add_parameter(
+                name="dummy_parameter_with_setpoints_2d",
+                label="Dummy Parameter with Setpoints",
+                unit="some other unit",
+                setpoints=(self.dummy_sp_axis, self.dummy_sp_axis_2),
+                vals=Arrays(shape=(self.dummy_n_points, self.dummy_n_points_2)),
+                parameter_class=DummyParameterWithSetpoints2D,
+            )
         )
+        """Parameter dummy_parameter_with_setpoints_2d"""
 
-        self.add_parameter(
+        self.dummy_text: Parameter = self.add_parameter(
             name="dummy_text",
             label="Dummy text",
             unit="text unit",
@@ -509,8 +549,9 @@ class DummyChannel(InstrumentChannel):
             set_cmd=None,
             vals=Strings(),
         )
+        """Parameter dummy_text"""
 
-        self.add_parameter(
+        self.dummy_complex: Parameter = self.add_parameter(
             name="dummy_complex",
             label="Dummy complex",
             unit="complex unit",
@@ -518,8 +559,9 @@ class DummyChannel(InstrumentChannel):
             set_cmd=None,
             vals=ComplexNumbers(),
         )
+        """Parameter dummy_complex"""
 
-        self.add_parameter(
+        self.dummy_parameter_with_setpoints_complex: DummyParameterWithSetpointsComplex = self.add_parameter(
             name="dummy_parameter_with_setpoints_complex",
             label="Dummy Parameter with Setpoints complex",
             unit="some other unit",
@@ -529,6 +571,7 @@ class DummyChannel(InstrumentChannel):
             ),
             parameter_class=DummyParameterWithSetpointsComplex,
         )
+        """Parameter dummy_parameter_with_setpoints_complex"""
 
         self.add_function(name="log_my_name", call_cmd=partial(log.debug, f"{name}"))
 
@@ -560,7 +603,7 @@ class DummyChannelInstrument(DummyBase):
             channel = DummyChannel(self, chan_name, chan_id)
             channels.append(channel)
             self.add_submodule(chan_id, channel)
-        self.add_submodule("channels", channels.to_channel_tuple())
+        self.channels = self.add_submodule("channels", channels.to_channel_tuple())
 
 
 class DummyChannelOnlyInstrument(DummyBase):
@@ -634,8 +677,8 @@ class MultiSetPointParam(MultiParameter):
         setpoint_units = (("this setpointunit",), ("this setpointunit",))
         super().__init__(
             name,
-            names,
-            shapes,
+            names=names,
+            shapes=shapes,
             instrument=instrument,
             labels=labels,
             units=units,
@@ -667,8 +710,8 @@ class Multi2DSetPointParam(MultiParameter):
         names = ("this", "that")
         labels = ("this label", "that label")
         units = ("this unit", "that unit")
-        sp_base_1 = tuple(np.linspace(5, 9, 5))
-        sp_base_2 = tuple(np.linspace(9, 11, 3))
+        sp_base_1 = tuple(np.linspace(5, 9, 5).flatten().tolist())
+        sp_base_2 = tuple(np.linspace(9, 11, 3).flatten().tolist())
         array_setpoints = setpoint_generator(sp_base_1, sp_base_2)
         setpoints = (array_setpoints, array_setpoints)
         setpoint_names = (
@@ -691,8 +734,8 @@ class Multi2DSetPointParam(MultiParameter):
         )
         super().__init__(
             name,
-            names,
-            shapes,
+            names=names,
+            shapes=shapes,
             instrument=instrument,
             labels=labels,
             units=units,
@@ -724,11 +767,11 @@ class Multi2DSetPointParam2Sizes(MultiParameter):
         names = ("this_5_3", "this_2_7")
         labels = ("this label", "that label")
         units = ("this unit", "that unit")
-        sp_base_1_1 = tuple(np.linspace(5, 9, 5))
-        sp_base_2_1 = tuple(np.linspace(9, 11, 3))
+        sp_base_1_1 = tuple(np.linspace(5, 9, 5).flatten().tolist())
+        sp_base_2_1 = tuple(np.linspace(9, 11, 3).flatten().tolist())
         array_setpoints_1 = setpoint_generator(sp_base_1_1, sp_base_2_1)
-        sp_base_1_2 = tuple(np.linspace(5, 9, 2))
-        sp_base_2_2 = tuple(np.linspace(9, 11, 7))
+        sp_base_1_2 = tuple(np.linspace(5, 9, 2).flatten().tolist())
+        sp_base_2_2 = tuple(np.linspace(9, 11, 7).flatten().tolist())
         array_setpoints_2 = setpoint_generator(sp_base_1_2, sp_base_2_2)
         setpoints = (array_setpoints_1, array_setpoints_2)
         setpoint_names = (
@@ -751,8 +794,8 @@ class Multi2DSetPointParam2Sizes(MultiParameter):
         )
         super().__init__(
             name,
-            names,
-            shapes,
+            names=names,
+            shapes=shapes,
             instrument=instrument,
             labels=labels,
             units=units,
@@ -787,8 +830,8 @@ class MultiScalarParam(MultiParameter):
         setpoints = ((), ())
         super().__init__(
             name,
-            names,
-            shapes,
+            names=names,
+            shapes=shapes,
             instrument=instrument,
             labels=labels,
             units=units,
@@ -823,8 +866,8 @@ class ArraySetPointParam(ArrayParameter):
         setpoint_units = ("this setpointunit",)
         super().__init__(
             name,
-            shape,
-            instrument,
+            shape=shape,
+            instrument=instrument,
             label=label,
             unit=unit,
             setpoints=setpoints,
@@ -860,8 +903,8 @@ class ComplexArraySetPointParam(ArrayParameter):
         setpoint_units = ("this setpointunit",)
         super().__init__(
             name,
-            shape,
-            instrument,
+            shape=shape,
+            instrument=instrument,
             label=label,
             unit=unit,
             setpoints=setpoints,
@@ -907,10 +950,14 @@ class DummyParameterWithSetpoints1D(ParameterWithSetpoints):
     `dummy_n_points` parameter in the instrument.
     """
 
+    def __init__(self, *args: Any, **kwargs: Any):
+        super().__init__(*args, **kwargs)
+        self._rng = np.random.default_rng()
+
     def get_raw(self) -> ParamRawDataType:
         assert isinstance(self.instrument, DummyChannel)
         npoints = self.instrument.dummy_n_points()
-        return np.random.rand(npoints)
+        return self._rng.random(npoints)
 
 
 class DummyParameterWithSetpoints2D(ParameterWithSetpoints):
@@ -919,11 +966,15 @@ class DummyParameterWithSetpoints2D(ParameterWithSetpoints):
     `dummy_n_points` and `dummy_n_points_2` parameters in the instrument.
     """
 
+    def __init__(self, *args: Any, **kwargs: Any):
+        super().__init__(*args, **kwargs)
+        self._rng = np.random.default_rng()
+
     def get_raw(self) -> ParamRawDataType:
         assert isinstance(self.instrument, DummyChannel)
         npoints = self.instrument.dummy_n_points()
         npoints_2 = self.instrument.dummy_n_points_2()
-        return np.random.rand(npoints, npoints_2)
+        return self._rng.random((npoints, npoints_2))
 
 
 class DummyParameterWithSetpointsComplex(ParameterWithSetpoints):
@@ -932,15 +983,19 @@ class DummyParameterWithSetpointsComplex(ParameterWithSetpoints):
     `dummy_n_points` parameter in the instrument. Returns Complex values
     """
 
+    def __init__(self, *args: Any, **kwargs: Any):
+        super().__init__(*args, **kwargs)
+        self._rng = np.random.default_rng()
+
     def get_raw(self) -> ParamRawDataType:
         assert isinstance(self.instrument, DummyChannel)
         npoints = self.instrument.dummy_n_points()
-        return np.random.rand(npoints) + 1j * np.random.rand(npoints)
+        return self._rng.random(npoints) + 1j * self._rng.random(npoints)
 
 
 def setpoint_generator(
-    *sp_bases: Sequence[float] | np.ndarray,
-) -> tuple[np.ndarray | Sequence[float], ...]:
+    *sp_bases: Sequence[float | np.floating] | npt.NDArray,
+) -> tuple[npt.NDArray, ...]:
     """
     Helper function to generate setpoints in the format that ArrayParameter
     (and MultiParameter) expects
@@ -952,14 +1007,14 @@ def setpoint_generator(
         tuple of setpoints in the expected format.
 
     """
-    setpoints: list[np.ndarray | Sequence[float]] = []
+    setpoints: list[npt.NDArray] = []
     for i, sp_base in enumerate(sp_bases):
         if i == 0:
-            setpoints.append(sp_base)
+            setpoints.append(np.array(sp_base))
         else:
             repeats = [len(sp) for sp in sp_bases[:i]]
             repeats.append(1)
-            setpoints.append(np.tile(sp_base, repeats))
+            setpoints.append(np.tile(np.array(sp_base), repeats))
 
     return tuple(setpoints)
 
@@ -1040,7 +1095,7 @@ class MockField(DummyBase):
         """
         super().__init__(name=name, **kwargs)
         self._field = 0.0
-        self.add_parameter(
+        self.field: Parameter = self.add_parameter(
             "field",
             parameter_class=Parameter,
             initial_value=0.0,
@@ -1049,7 +1104,8 @@ class MockField(DummyBase):
             get_cmd=self.get_field,
             set_cmd=self.set_field,
         )
-        self.add_parameter(
+        """Parameter field"""
+        self.ramp_rate: Parameter = self.add_parameter(
             "ramp_rate",
             parameter_class=Parameter,
             initial_value=0.1,
@@ -1057,6 +1113,7 @@ class MockField(DummyBase):
             get_cmd=None,
             set_cmd=None,
         )
+        """Parameter ramp_rate"""
         self._ramp_start_time: float | None = None
         self._wait_time: float | None = None
         self._fr = self._field_ramp()
@@ -1113,7 +1170,7 @@ class MockField(DummyBase):
 class MockLockin(DummyBase):
     def __init__(self, name: str, **kwargs: Unpack[InstrumentBaseKWArgs]):
         super().__init__(name=name, **kwargs)
-        self.add_parameter(
+        self.X: Parameter = self.add_parameter(
             "X",
             parameter_class=Parameter,
             initial_value=1e-3,
@@ -1121,7 +1178,8 @@ class MockLockin(DummyBase):
             get_cmd=None,
             set_cmd=None,
         )
-        self.add_parameter(
+        """Parameter X"""
+        self.Y: Parameter = self.add_parameter(
             "Y",
             parameter_class=Parameter,
             initial_value=1e-5,
@@ -1129,7 +1187,8 @@ class MockLockin(DummyBase):
             get_cmd=None,
             set_cmd=None,
         )
-        self.add_parameter(
+        """Parameter Y"""
+        self.frequency: Parameter = self.add_parameter(
             "frequency",
             parameter_class=Parameter,
             initial_value=125.0,
@@ -1137,7 +1196,8 @@ class MockLockin(DummyBase):
             get_cmd=None,
             set_cmd=None,
         )
-        self.add_parameter(
+        """Parameter frequency"""
+        self.amplitude: Parameter = self.add_parameter(
             "amplitude",
             parameter_class=Parameter,
             initial_value=0.0,
@@ -1145,7 +1205,8 @@ class MockLockin(DummyBase):
             get_cmd=None,
             set_cmd=None,
         )
-        self.add_parameter(
+        """Parameter amplitude"""
+        self.phase: Parameter = self.add_parameter(
             "phase",
             parameter_class=Parameter,
             initial_value=0.0,
@@ -1153,7 +1214,8 @@ class MockLockin(DummyBase):
             get_cmd=None,
             set_cmd=None,
         )
-        self.add_parameter(
+        """Parameter phase"""
+        self.time_constant: Parameter = self.add_parameter(
             "time_constant",
             parameter_class=Parameter,
             initial_value=1.0e-3,
@@ -1161,6 +1223,7 @@ class MockLockin(DummyBase):
             get_cmd=None,
             set_cmd=None,
         )
+        """Parameter time_constant"""
 
 
 class MockDACChannel(InstrumentChannel):
@@ -1178,7 +1241,7 @@ class MockDACChannel(InstrumentChannel):
         super().__init__(parent, name, **kwargs)
 
         self._num = num
-        self.add_parameter(
+        self.voltage: Parameter = self.add_parameter(
             "voltage",
             parameter_class=Parameter,
             initial_value=0.0,
@@ -1188,7 +1251,8 @@ class MockDACChannel(InstrumentChannel):
             get_cmd=None,
             set_cmd=None,
         )
-        self.add_parameter(
+        """Parameter voltage"""
+        self.dac_output: Parameter = self.add_parameter(
             "dac_output",
             parameter_class=Parameter,
             initial_value="off",
@@ -1196,7 +1260,8 @@ class MockDACChannel(InstrumentChannel):
             get_cmd=None,
             set_cmd=None,
         )
-        self.add_parameter(
+        """Parameter dac_output"""
+        self.smc: Parameter = self.add_parameter(
             "smc",
             parameter_class=Parameter,
             initial_value="off",
@@ -1204,7 +1269,8 @@ class MockDACChannel(InstrumentChannel):
             get_cmd=None,
             set_cmd=None,
         )
-        self.add_parameter(
+        """Parameter smc"""
+        self.bus: Parameter = self.add_parameter(
             "bus",
             parameter_class=Parameter,
             initial_value="off",
@@ -1212,7 +1278,8 @@ class MockDACChannel(InstrumentChannel):
             get_cmd=None,
             set_cmd=None,
         )
-        self.add_parameter(
+        """Parameter bus"""
+        self.gnd: Parameter = self.add_parameter(
             "gnd",
             parameter_class=Parameter,
             initial_value="off",
@@ -1220,6 +1287,7 @@ class MockDACChannel(InstrumentChannel):
             get_cmd=None,
             set_cmd=None,
         )
+        """Parameter gnd"""
 
     def channel_number(self) -> str:
         return self._num
@@ -1304,7 +1372,7 @@ class MockCustomChannel(InstrumentChannel):
             set_cmd=None,
         )
 
-        self.add_parameter(
+        self.voltage: Parameter = self.add_parameter(
             "voltage",
             parameter_class=Parameter,
             initial_value=0.0,
@@ -1314,3 +1382,4 @@ class MockCustomChannel(InstrumentChannel):
             get_cmd=None,
             set_cmd=None,
         )
+        """Parameter voltage"""

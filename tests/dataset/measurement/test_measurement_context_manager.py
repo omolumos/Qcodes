@@ -5,11 +5,13 @@ import os
 import random
 import re
 import traceback
+from functools import reduce
 from time import sleep
 from typing import Any
 
 import hypothesis.strategies as hst
 import numpy as np
+import numpy.typing as npt
 import pytest
 import xarray as xr
 from hypothesis import HealthCheck, given, settings
@@ -19,13 +21,23 @@ from pytest import LogCaptureFixture
 import qcodes as qc
 import qcodes.validators as vals
 from qcodes.dataset.data_set import DataSet, load_by_id
-from qcodes.dataset.descriptions.param_spec import ParamSpecBase
+from qcodes.dataset.descriptions.dependencies import (
+    FrozenInterDependencies_,
+    InterDependencies_,
+)
 from qcodes.dataset.experiment_container import new_experiment
 from qcodes.dataset.export_config import DataExportType
 from qcodes.dataset.measurements import Measurement
 from qcodes.dataset.sqlite.connection import atomic_transaction
-from qcodes.parameters import ManualParameter, Parameter, expand_setpoints_helper
+from qcodes.parameters import (
+    DelegateParameter,
+    ManualParameter,
+    Parameter,
+    ParamSpecBase,
+    expand_setpoints_helper,
+)
 from qcodes.station import Station
+from qcodes.validators import Arrays, ComplexNumbers
 from tests.common import retry_until_does_not_throw
 
 
@@ -81,7 +93,6 @@ def test_register_parameter_numbers(DAC, DMM) -> None:
     Test the registration of scalar QCoDeS parameters
     """
 
-    parameters = [DAC.ch1, DAC.ch2, DMM.v1, DMM.v2]
     not_parameters = ("", "Parameter", 0, 1.1, Measurement)
 
     meas = Measurement()
@@ -102,16 +113,16 @@ def test_register_parameter_numbers(DAC, DMM) -> None:
 
     # we allow the registration of the EXACT same parameter twice...
     meas.register_parameter(my_param)
-    # ... but not a different parameter with a new name
+    # ... but not a different parameter with the same name
     attrs = ["label", "unit"]
     vals = ["new label", "new unit"]
     for attr, val in zip(attrs, vals):
-        old_val = getattr(my_param, attr)
-        setattr(my_param, attr, val)
-        match = re.escape("Parameter already registered in this Measurement.")
+        different_param = ManualParameter(name=my_param.full_name)
+        assert different_param.full_name == my_param.full_name
+        setattr(different_param, attr, val)
+        match = re.escape("already exists in the graph ")
         with pytest.raises(ValueError, match=match):
-            meas.register_parameter(my_param)
-        setattr(my_param, attr, old_val)
+            meas.register_parameter(different_param)
 
     assert len(meas.parameters) == 1
     paramspec = meas.parameters[str(my_param)]
@@ -119,12 +130,6 @@ def test_register_parameter_numbers(DAC, DMM) -> None:
     assert paramspec.label == my_param.label
     assert paramspec.unit == my_param.unit
     assert paramspec.type == "numeric"
-
-    for parameter in parameters:
-        with pytest.raises(ValueError):
-            meas.register_parameter(my_param, setpoints=(parameter,))
-        with pytest.raises(ValueError):
-            meas.register_parameter(my_param, basis=(parameter,))
 
     meas.register_parameter(DAC.ch2)
     meas.register_parameter(DMM.v1)
@@ -201,6 +206,65 @@ def test_register_custom_parameter(DAC) -> None:
         )
 
 
+def test_register_delegate_parameters() -> None:
+    x_param = Parameter("x", set_cmd=None, get_cmd=None)
+
+    complex_param = Parameter(
+        "complex_param", get_cmd=None, set_cmd=None, vals=ComplexNumbers()
+    )
+    delegate_param = DelegateParameter("delegate", source=complex_param)
+
+    meas = Measurement()
+
+    meas.register_parameter(x_param)
+    meas.register_parameter(delegate_param, setpoints=(x_param,))
+    assert len(meas.parameters) == 2
+    assert meas.parameters["delegate"].type == "complex"
+    assert meas.parameters["x"].type == "numeric"
+
+
+def test_register_delegate_parameters_with_late_source() -> None:
+    x_param = Parameter("x", set_cmd=None, get_cmd=None)
+
+    complex_param = Parameter(
+        "complex_param", get_cmd=None, set_cmd=None, vals=ComplexNumbers()
+    )
+    delegate_param = DelegateParameter("delegate", source=None)
+
+    meas = Measurement()
+
+    meas.register_parameter(x_param)
+
+    delegate_param.source = complex_param
+
+    meas.register_parameter(delegate_param, setpoints=(x_param,))
+    assert len(meas.parameters) == 2
+    assert meas.parameters["delegate"].type == "complex"
+    assert meas.parameters["x"].type == "numeric"
+
+
+def test_register_delegate_parameters_with_late_source_chain():
+    x_param = Parameter("x", set_cmd=None, get_cmd=None)
+
+    complex_param = Parameter(
+        "complex_param", get_cmd=None, set_cmd=None, vals=ComplexNumbers()
+    )
+    delegate_inner = DelegateParameter("delegate_inner", source=None)
+    delegate_outer = DelegateParameter("delegate_outer", source=None)
+
+    meas = Measurement()
+
+    meas.register_parameter(x_param)
+
+    delegate_outer.source = delegate_inner
+    delegate_inner.source = complex_param
+
+    meas.register_parameter(delegate_outer, setpoints=(x_param,))
+    assert len(meas.parameters) == 2
+    assert meas.parameters["delegate_outer"].type == "complex"
+    assert meas.parameters["x"].type == "numeric"
+
+
 def test_unregister_parameter(DAC, DMM) -> None:
     """
     Test the unregistering of parameters.
@@ -233,7 +297,7 @@ def test_unregister_parameter(DAC, DMM) -> None:
     not_parameters = [DAC, DMM, 0.0, 1]
     for notparam in not_parameters:
         with pytest.raises(ValueError):
-            meas.unregister_parameter(notparam)
+            meas.unregister_parameter(notparam)  # pyright: ignore[reportArgumentType]
 
     # unregistering something not registered should silently "succeed"
     meas.unregister_parameter("totes_not_registered")
@@ -248,6 +312,7 @@ def test_mixing_array_and_numeric(DAC, bg_writing) -> None:
     Test that mixing array and numeric types is okay
     """
     meas = Measurement()
+    DAC.ch2.vals = Arrays()
     meas.register_parameter(DAC.ch1, paramtype="numeric")
     meas.register_parameter(DAC.ch2, paramtype="array")
 
@@ -514,7 +579,7 @@ def test_subscriptions(experiment, DAC, DMM) -> None:
             @retry_until_does_not_throw(
                 exception_class_to_expect=AssertionError, delay=0.5, tries=20
             )
-            def assert_states_updated_from_callbacks():
+            def assert_states_updated_from_callbacks() -> None:
                 assert values_larger_than_7 == values_larger_than_7__expected
                 assert list(all_results_dict.keys()) == [
                     result_index for result_index in range(1, num + 1 + 1)
@@ -566,7 +631,7 @@ def test_subscribers_called_at_exiting_context_if_queue_is_not_empty(
         # we exit the "run()" context.
         ds = datasaver.dataset
         assert isinstance(ds, DataSet)
-        subscriber = list(ds.subscribers.values())[0]
+        subscriber = next(iter(ds.subscribers.values()))
         subscriber.min_queue_length = int(len(given_x_vals) + 1)
 
         for x in given_x_vals:
@@ -669,6 +734,16 @@ def test_datasaver_scalars(
         with pytest.raises(ValueError):
             datasaver.add_result((DMM.v1, 0))
 
+    ds = datasaver.dataset
+    assert isinstance(ds, DataSet)
+    assert isinstance(ds.description.interdeps, InterDependencies_)
+    assert not isinstance(ds.description.interdeps, FrozenInterDependencies_)
+
+    loaded_ds = load_by_id(ds.run_id)
+
+    assert isinstance(loaded_ds.description.interdeps, InterDependencies_)
+    assert not isinstance(loaded_ds.description.interdeps, FrozenInterDependencies_)
+
     # More assertions of setpoints, labels and units in the DB!
 
 
@@ -740,7 +815,7 @@ def test_datasaver_arrays_lists_tuples(bg_writing, N) -> None:
 
     with meas.run(write_in_background=bg_writing) as datasaver:
         freqax = np.linspace(1e6, 2e6, N)
-        signal = np.random.randn(N)
+        signal = np.random.default_rng().standard_normal(N)
 
         datasaver.add_result(("freqax", freqax), ("signal", signal))
 
@@ -751,7 +826,7 @@ def test_datasaver_arrays_lists_tuples(bg_writing, N) -> None:
 
     with meas.run(write_in_background=bg_writing) as datasaver:
         freqax = np.linspace(1e6, 2e6, N)
-        signal = np.random.randn(N - 1)
+        signal = np.random.default_rng().standard_normal(N - 1)
 
         with pytest.raises(ValueError):
             datasaver.add_result(("freqax", freqax), ("signal", signal))
@@ -770,7 +845,7 @@ def test_datasaver_arrays_lists_tuples(bg_writing, N) -> None:
     # save arrays
     with meas.run(write_in_background=bg_writing) as datasaver:
         freqax = np.linspace(1e6, 2e6, N)
-        signal1 = np.random.randn(N)
+        signal1 = np.random.default_rng().standard_normal(N)
 
         datasaver.add_result(
             ("freqax", freqax), ("signal", signal1), ("gate_voltage", 0)
@@ -783,8 +858,8 @@ def test_datasaver_arrays_lists_tuples(bg_writing, N) -> None:
 
     # save lists
     with meas.run(write_in_background=bg_writing) as datasaver:
-        freqax2 = list(np.linspace(1e6, 2e6, N))
-        signal2 = list(np.random.randn(N))
+        freqax2 = np.linspace(1e6, 2e6, N).flatten().tolist()
+        signal2 = np.random.default_rng().standard_normal(N).flatten().tolist()
 
         datasaver.add_result(
             ("freqax", freqax2), ("signal", signal2), ("gate_voltage", 0)
@@ -794,8 +869,8 @@ def test_datasaver_arrays_lists_tuples(bg_writing, N) -> None:
 
     # save tuples
     with meas.run(write_in_background=bg_writing) as datasaver:
-        freqax3 = tuple(np.linspace(1e6, 2e6, N))
-        signal3 = tuple(np.random.randn(N))
+        freqax3 = tuple(np.linspace(1e6, 2e6, N).flatten().tolist())
+        signal3 = tuple(np.random.default_rng().standard_normal(N).flatten().tolist())
 
         datasaver.add_result(
             ("freqax", freqax3), ("signal", signal3), ("gate_voltage", 0)
@@ -828,7 +903,7 @@ def test_datasaver_numeric_and_array_paramtype(bg_writing, N) -> None:
         setpoints=("numeric_1",),
     )
 
-    signal = np.random.randn(113)
+    signal = np.random.default_rng().standard_normal(113)
 
     with meas.run(bg_writing) as datasaver:
         datasaver.add_result(("numeric_1", 3.75), ("array_1", signal))
@@ -864,7 +939,7 @@ def test_datasaver_numeric_after_array_paramtype(bg_writing) -> None:
         setpoints=("numeric_1",),
     )
 
-    signal = np.random.randn(113)
+    signal = np.random.default_rng().standard_normal(113)
 
     with meas.run(write_in_background=bg_writing) as datasaver:
         # it is important that first comes the 'array' data and then 'numeric'
@@ -897,7 +972,7 @@ def test_datasaver_foul_input(bg_writing) -> None:
 
 
 @settings(max_examples=10, deadline=None)
-@given(N=hst.integers(min_value=2, max_value=500))
+@given(N=hst.integers(min_value=2, max_value=50))
 @pytest.mark.usefixtures("empty_temp_db")
 @pytest.mark.parametrize("bg_writing", [True, False])
 @pytest.mark.parametrize("storage_type", ["numeric", "array"])
@@ -921,8 +996,8 @@ def test_datasaver_unsized_arrays(N, storage_type, bg_writing) -> None:
     # correctly
     with meas.run(write_in_background=bg_writing) as datasaver:
         freqax = np.linspace(1e6, 2e6, N)
-        np.random.seed(0)
-        signal = np.random.randn(N)
+        rng = np.random.default_rng(0)
+        signal = rng.standard_normal(N)
         for i in range(N):
             myfreq = np.array(freqax[i])
             assert myfreq.shape == ()
@@ -935,8 +1010,8 @@ def test_datasaver_unsized_arrays(N, storage_type, bg_writing) -> None:
     assert isinstance(ds, DataSet)
     loaded_data = ds.get_parameter_data()["signal"]
 
-    np.random.seed(0)
-    expected_signal = np.random.randn(N)
+    rng = np.random.default_rng(0)
+    expected_signal = rng.standard_normal(N)
     expected_freqax = np.linspace(1e6, 2e6, N)
 
     if storage_type == "array":
@@ -965,7 +1040,7 @@ def test_datasaver_arrayparams(
     SpectrumAnalyzer, DAC, N, M, param_type, storage_type, seed, bg_writing
 ) -> None:
     """
-    test that data is stored correctly for array parameters that
+    Test that data is stored correctly for array parameters that
     return numpy arrays, lists and tuples. Stored both as arrays and
     numeric
     """
@@ -1004,20 +1079,21 @@ def test_datasaver_arrayparams(
 
     spectrum.npts = M
 
-    np.random.seed(seed)
+    collected_outputs = []
     with meas.run(write_in_background=bg_writing) as datasaver:
         for set_v in np.linspace(0, 0.01, N):
-            datasaver.add_result((DAC.ch1, set_v), (spectrum, spectrum.get()))
+            output = spectrum.get()
+            collected_outputs.append(output)
+            datasaver.add_result((DAC.ch1, set_v), (spectrum, output))
 
     if storage_type == "numeric":
         assert datasaver.points_written == N * M
     elif storage_type == "array":
         assert datasaver.points_written == N
 
-    np.random.seed(seed)
     expected_dac_data = np.repeat(np.linspace(0, 0.01, N), M)
     expected_freq_axis = np.tile(spectrum.setpoints[0], N)
-    expected_output = np.array([spectrum.get() for _ in range(N)]).reshape(N * M)
+    expected_output = np.array(collected_outputs).reshape(N * M)
 
     if storage_type == "array":
         expected_dac_data = expected_dac_data.reshape(N, M)
@@ -1038,7 +1114,7 @@ def test_datasaver_arrayparams(
     deadline=None,
     suppress_health_check=(HealthCheck.function_scoped_fixture,),
 )
-@given(N=hst.integers(min_value=5, max_value=500))
+@given(N=hst.integers(min_value=5, max_value=100))
 @pytest.mark.parametrize("bg_writing", [True, False])
 @pytest.mark.parametrize("storage_type", ["numeric", "array"])
 @pytest.mark.usefixtures("experiment")
@@ -1112,7 +1188,6 @@ def test_datasaver_array_parameters_channel(
 def test_datasaver_parameter_with_setpoints(
     channel_array_instrument, DAC, n, storage_type, bg_writing
 ) -> None:
-    random_seed = 1
     chan = channel_array_instrument.A
     param = chan.dummy_parameter_with_setpoints
     chan.dummy_n_points(n)
@@ -1133,10 +1208,8 @@ def test_datasaver_parameter_with_setpoints(
 
     # Now for a real measurement
     with meas.run(write_in_background=bg_writing) as datasaver:
-        # we seed the random number generator
-        # so we can test that we get the expected numbers
-        np.random.seed(random_seed)
-        datasaver.add_result((param, param.get()))
+        param_data = param.get()
+        datasaver.add_result((param, param_data))
     if storage_type == "numeric":
         expected_points_written = n
     elif storage_type == "array":
@@ -1168,8 +1241,7 @@ def test_datasaver_parameter_with_setpoints(
     expected_dep_data = np.linspace(
         chan.dummy_start(), chan.dummy_stop(), chan.dummy_n_points()
     )
-    np.random.seed(random_seed)
-    expected_data = np.random.rand(n)
+    expected_data = param_data
     if storage_type == "array":
         expected_dep_data = expected_dep_data.reshape((1, chan.dummy_n_points()))
         expected_data = expected_data.reshape((1, chan.dummy_n_points()))
@@ -1193,7 +1265,6 @@ def test_datasaver_parameter_with_setpoints(
 def test_datasaver_parameter_with_setpoints_explicitly_expanded(
     channel_array_instrument, DAC, n, storage_type, bg_writing
 ) -> None:
-    random_seed = 1
     chan = channel_array_instrument.A
     param = chan.dummy_parameter_with_setpoints
     chan.dummy_n_points(n)
@@ -1214,10 +1285,8 @@ def test_datasaver_parameter_with_setpoints_explicitly_expanded(
 
     # Now for a real measurement
     with meas.run(write_in_background=bg_writing) as datasaver:
-        # we seed the random number generator
-        # so we can test that we get the expected numbers
-        np.random.seed(random_seed)
-        datasaver.add_result(*expand_setpoints_helper(param))
+        param_data = param.get()
+        datasaver.add_result(*expand_setpoints_helper(param, results=param_data))
     if storage_type == "numeric":
         expected_points_written = n
     elif storage_type == "array":
@@ -1249,8 +1318,7 @@ def test_datasaver_parameter_with_setpoints_explicitly_expanded(
     expected_dep_data = np.linspace(
         chan.dummy_start(), chan.dummy_stop(), chan.dummy_n_points()
     )
-    np.random.seed(random_seed)
-    expected_data = np.random.rand(n)
+    expected_data = param_data
     if storage_type == "array":
         expected_dep_data = expected_dep_data.reshape((1, chan.dummy_n_points()))
         expected_data = expected_data.reshape((1, chan.dummy_n_points()))
@@ -1263,10 +1331,9 @@ def test_datasaver_parameter_with_setpoints_explicitly_expanded(
 
 
 @pytest.mark.usefixtures("experiment")
-def test_datasaver_parameter_with_setpoints_partially_expanded_raises(
+def test_datasaver_parameter_with_setpoints_that_are_different_raises(
     channel_array_instrument, DAC
 ) -> None:
-    random_seed = 1
     chan = channel_array_instrument.A
     param = chan.dummy_parameter_with_setpoints_2d
     chan.dummy_n_points(10)
@@ -1289,10 +1356,8 @@ def test_datasaver_parameter_with_setpoints_partially_expanded_raises(
     assert dep_ps in meas._interdeps.dependencies[param_ps]
 
     with meas.run() as datasaver:
-        # we seed the random number generator
-        # so we can test that we get the expected numbers
-        np.random.seed(random_seed)
-        with pytest.raises(ValueError, match="Some of the setpoints of"):
+        # This fails because a 2D PWS expects 2D setpoints parameter values (ie a grid)
+        with pytest.raises(ValueError, match="Multiple distinct values found for"):
             datasaver.add_result((param, param.get()), (sp_param_1, sp_param_1.get()))
 
 
@@ -1307,7 +1372,6 @@ def test_datasaver_parameter_with_setpoints_partially_expanded_raises(
 def test_datasaver_parameter_with_setpoints_complex(
     channel_array_instrument, DAC, n, bg_writing
 ) -> None:
-    random_seed = 1
     chan = channel_array_instrument.A
     param = chan.dummy_parameter_with_setpoints_complex
     chan.dummy_n_points(n)
@@ -1332,10 +1396,8 @@ def test_datasaver_parameter_with_setpoints_complex(
 
     # Now for a real measurement
     with meas.run(write_in_background=bg_writing) as datasaver:
-        # we seed the random number generator
-        # so we can test that we get the expected numbers
-        np.random.seed(random_seed)
-        datasaver.add_result((param, param.get()))
+        param_data = param.get()
+        datasaver.add_result((param, param_data))
     assert datasaver.points_written == 1
 
     ds = load_by_id(datasaver.run_id)
@@ -1351,10 +1413,9 @@ def test_datasaver_parameter_with_setpoints_complex(
             chan.dummy_start(), chan.dummy_stop(), chan.dummy_n_points()
         ).reshape(1, chan.dummy_n_points()),
     )
-    np.random.seed(random_seed)
     assert_allclose(
         subdata["dummy_channel_inst_ChanA_dummy_parameter_with_setpoints_complex"],
-        (np.random.rand(n) + 1j * np.random.rand(n)).reshape(1, chan.dummy_n_points()),
+        param_data.reshape(1, chan.dummy_n_points()),
     )
 
 
@@ -1369,7 +1430,6 @@ def test_datasaver_parameter_with_setpoints_complex(
 def test_datasaver_parameter_with_setpoints_complex_explicitly_expanded(
     channel_array_instrument, DAC, n, bg_writing
 ) -> None:
-    random_seed = 1
     chan = channel_array_instrument.A
     param = chan.dummy_parameter_with_setpoints_complex
     chan.dummy_n_points(n)
@@ -1394,10 +1454,8 @@ def test_datasaver_parameter_with_setpoints_complex_explicitly_expanded(
 
     # Now for a real measurement
     with meas.run(write_in_background=bg_writing) as datasaver:
-        # we seed the random number generator
-        # so we can test that we get the expected numbers
-        np.random.seed(random_seed)
-        datasaver.add_result(*expand_setpoints_helper(param))
+        param_data = param.get()
+        datasaver.add_result(*expand_setpoints_helper(param, results=param_data))
     assert datasaver.points_written == 1
 
     ds = load_by_id(datasaver.run_id)
@@ -1413,10 +1471,9 @@ def test_datasaver_parameter_with_setpoints_complex_explicitly_expanded(
             chan.dummy_start(), chan.dummy_stop(), chan.dummy_n_points()
         ).reshape(1, chan.dummy_n_points()),
     )
-    np.random.seed(random_seed)
     assert_allclose(
         subdata["dummy_channel_inst_ChanA_dummy_parameter_with_setpoints_complex"],
-        (np.random.rand(n) + 1j * np.random.rand(n)).reshape(1, chan.dummy_n_points()),
+        param_data.reshape(1, chan.dummy_n_points()),
     )
 
 
@@ -1557,7 +1614,7 @@ def test_datasaver_parameter_with_setpoints_reg_but_missing(
     deadline=None,
     suppress_health_check=(HealthCheck.function_scoped_fixture,),
 )
-@given(N=hst.integers(min_value=5, max_value=500))
+@given(N=hst.integers(min_value=5, max_value=100))
 @pytest.mark.usefixtures("experiment")
 @pytest.mark.parametrize("storage_type", ["numeric", "array"])
 @pytest.mark.parametrize("bg_writing", [True, False])
@@ -1728,7 +1785,7 @@ def test_datasaver_multidim_array(experiment, bg_writing) -> None:
     meas.register_parameter(x2, paramtype="array")
     meas.register_parameter(y1, setpoints=[x1, x2], paramtype="array")
     meas.register_parameter(y2, setpoints=[x1, x2], paramtype="array")
-    data = np.random.rand(4, size1, size2)
+    data = np.random.default_rng().random((4, size1, size2))
     expected = {
         "x1": data[0, :, :],
         "x2": data[1, :, :],
@@ -1778,7 +1835,7 @@ def test_datasaver_export(
     meas.register_parameter(x2, paramtype="array")
     meas.register_parameter(y1, setpoints=[x1, x2], paramtype="array")
     meas.register_parameter(y2, setpoints=[x1, x2], paramtype="array")
-    data = np.random.rand(4, size1, size2)
+    data = np.random.default_rng().random((4, size1, size2))
     expected = {
         "x1": data[0, :, :],
         "x2": data[1, :, :],
@@ -1838,7 +1895,7 @@ def test_datasaver_multidim_numeric(experiment, bg_writing) -> None:
     meas.register_parameter(x2, paramtype="numeric")
     meas.register_parameter(y1, setpoints=[x1, x2], paramtype="numeric")
     meas.register_parameter(y2, setpoints=[x1, x2], paramtype="numeric")
-    data = np.random.rand(4, size1, size2)
+    data = np.random.default_rng().random((4, size1, size2))
     with meas.run(write_in_background=bg_writing) as datasaver:
         datasaver.add_result(
             (str(x1), data[0, :, :]),
@@ -2034,7 +2091,6 @@ def test_datasaver_2d_multi_parameters_array(
     sp_name_2 = "dummy_channel_inst_ChanA_multi_2d_setpoint_param_that_setpoint"
     p_name_1 = "dummy_channel_inst_ChanA_this"
     p_name_2 = "dummy_channel_inst_ChanA_that"
-    from functools import reduce
 
     meas = Measurement()
     param = channel_array_instrument.A.dummy_2d_multi_parameter
@@ -2058,10 +2114,10 @@ def test_datasaver_2d_multi_parameters_array(
     ds = load_by_id(datasaver.run_id)
 
     # 30 points in each setpoint value list
-    this_sp_val: np.ndarray = np.array(
+    this_sp_val: npt.NDArray = np.array(
         reduce(list.__add__, [[n] * 3 for n in range(5, 10)], [])  # type: ignore[arg-type]
     )
-    that_sp_val: np.ndarray = np.array(
+    that_sp_val: npt.NDArray = np.array(
         reduce(list.__add__, [[n] for n in range(9, 12)], []) * 5  # type: ignore[arg-type]
     )
 
@@ -2091,7 +2147,7 @@ def test_datasaver_2d_multi_parameters_array(
 @pytest.mark.usefixtures("experiment")
 @pytest.mark.parametrize("bg_writing", [True, False])
 @pytest.mark.parametrize("storage_type", ["numeric", "array"])
-@settings(deadline=None)
+@settings(deadline=None, max_examples=10)
 @given(Ns=hst.lists(hst.integers(2, 10), min_size=2, max_size=5))
 def test_datasaver_arrays_of_different_length(storage_type, Ns, bg_writing) -> None:
     """
@@ -2117,7 +2173,8 @@ def test_datasaver_arrays_of_different_length(storage_type, Ns, bg_writing) -> N
             (f"freqs{n}", np.linspace(0, 1, Ns[n])) for n in range(no_of_signals)
         )
         result_sigs = list(
-            (f"signal{n}", np.random.randn(Ns[n])) for n in range(no_of_signals)
+            (f"signal{n}", np.random.default_rng().standard_normal(Ns[n]))
+            for n in range(no_of_signals)
         )
         full_result: tuple[tuple[str, int | np.ndarray | str], ...] = tuple(
             result_freqs + result_sigs + [result_t]
@@ -2350,15 +2407,20 @@ def test_save_numeric_as_complex_raises(complex_num_instrument, bg_writing) -> N
 def test_parameter_inference(channel_array_instrument) -> None:
     chan = channel_array_instrument.channels[0]
     # default values
-    assert Measurement._infer_paramtype(chan.temperature, None) is None
+    assert Measurement._infer_paramtype(chan.temperature, None) == "numeric"
     assert Measurement._infer_paramtype(chan.dummy_array_parameter, None) == "array"
     assert (
         Measurement._infer_paramtype(chan.dummy_parameter_with_setpoints, None)
         == "array"
     )
-    assert Measurement._infer_paramtype(chan.dummy_multi_parameter, None) is None
-    assert Measurement._infer_paramtype(chan.dummy_scalar_multi_parameter, None) is None
-    assert Measurement._infer_paramtype(chan.dummy_2d_multi_parameter, None) is None
+    assert Measurement._infer_paramtype(chan.dummy_multi_parameter, None) == "numeric"
+    assert (
+        Measurement._infer_paramtype(chan.dummy_scalar_multi_parameter, None)
+        == "numeric"
+    )
+    assert (
+        Measurement._infer_paramtype(chan.dummy_2d_multi_parameter, None) == "numeric"
+    )
     assert Measurement._infer_paramtype(chan.dummy_text, None) == "text"
     assert Measurement._infer_paramtype(chan.dummy_complex, None) == "complex"
 

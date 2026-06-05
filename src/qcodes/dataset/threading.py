@@ -4,27 +4,25 @@ from __future__ import annotations
 # we want to happen simultaneously within one process (namely getting
 # several parameters in parallel), we can parallelize them with threads.
 # That way the things we call need not be rewritten explicitly async.
-import concurrent
 import concurrent.futures
 import itertools
 import logging
 from collections import defaultdict
 from functools import partial
-from typing import TYPE_CHECKING, Protocol, TypeAlias, TypeVar
+from typing import TYPE_CHECKING, Protocol, TypeVar
 
 from qcodes.utils import RespondingThread
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from types import TracebackType
+    from typing import Self
 
-    from qcodes.dataset.data_set_protocol import values_type
+    from qcodes.dataset.data_set_protocol import ValuesType
     from qcodes.parameters import ParamDataType, ParameterBase
 
-ParamMeasT: TypeAlias = "ParameterBase | Callable[[], None]"
-OutType: TypeAlias = "list[tuple[ParameterBase, values_type]]"
-
-T = TypeVar("T")
+type ParamMeasT = "ParameterBase | Callable[[], None]"
+type OutType = "list[tuple[ParameterBase, ValuesType]]"
 
 _LOG = logging.getLogger(__name__)
 
@@ -47,7 +45,7 @@ class _ParamCaller:
 def _instrument_to_param(
     params: Sequence[ParamMeasT],
 ) -> dict[str | None, tuple[ParameterBase, ...]]:
-    from qcodes.parameters import ParameterBase
+    from qcodes.parameters import ParameterBase  # noqa: PLC0415
 
     real_parameters = [param for param in params if isinstance(param, ParameterBase)]
 
@@ -92,7 +90,7 @@ def call_params_threaded(param_meas: Sequence[ParamMeasT]) -> OutType:
 
 
 def _call_params(param_meas: Sequence[ParamMeasT]) -> OutType:
-    from qcodes.parameters import ParameterBase
+    from qcodes.parameters import ParameterBase  # noqa: PLC0415
 
     output: OutType = []
 
@@ -108,7 +106,7 @@ def _call_params(param_meas: Sequence[ParamMeasT]) -> OutType:
 def process_params_meas(
     param_meas: Sequence[ParamMeasT], use_threads: bool | None = None
 ) -> OutType:
-    from qcodes import config
+    from qcodes import config  # noqa: PLC0415
 
     if use_threads is None:
         use_threads = config.dataset.use_threads
@@ -210,7 +208,7 @@ class ThreadPoolParamsCaller(_ParamsCallerProtocol):
 
         return output
 
-    def __enter__(self) -> ThreadPoolParamsCaller:
+    def __enter__(self) -> Self:
         self._thread_pool.__enter__()
         return self
 
@@ -221,3 +219,13 @@ class ThreadPoolParamsCaller(_ParamsCallerProtocol):
         exc_tb: TracebackType | None,
     ) -> None:
         self._thread_pool.__exit__(exc_type, exc_val, exc_tb)
+
+
+if not TYPE_CHECKING:
+    from qcodes.utils.deprecate import _make_deprecated_typevars_getattr
+
+    _deprecated_typevars: dict[str, TypeVar] = {
+        "T": TypeVar("T"),
+    }
+
+    __getattr__ = _make_deprecated_typevars_getattr(__name__, _deprecated_typevars)

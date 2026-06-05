@@ -5,6 +5,8 @@ import pytest
 from hypothesis import HealthCheck, assume, example, given, settings
 from hypothesis.strategies import data, floats, just, lists, one_of, sampled_from, text
 from matplotlib.collections import QuadMesh
+from matplotlib.lines import Line2D
+from numpy.testing import assert_allclose
 from pytest import FixtureRequest
 
 import qcodes as qc
@@ -18,6 +20,7 @@ from qcodes.dataset.plotting import (
     plot_dataset,
 )
 from qcodes.instrument_drivers.mock_instruments import DummyInstrument
+from qcodes.parameters import Parameter
 from qcodes.plotting.axis_labels import _ENGINEERING_PREFIXES, _UNITS_FOR_RESCALING
 
 if TYPE_CHECKING:
@@ -26,6 +29,9 @@ if TYPE_CHECKING:
 
 class TerminateLoopException(Exception):
     pass
+
+
+_RNG = np.random.default_rng()
 
 
 @given(
@@ -44,7 +50,7 @@ class TerminateLoopException(Exception):
     param_label="Larger than the highest scale",
     scale=max(list(_ENGINEERING_PREFIXES.keys())),
     unit="V",
-    data_strategy=np.random.random((5,))
+    data_strategy=_RNG.random((5,))
     * 10 ** (3 + max(list(_ENGINEERING_PREFIXES.keys()))),
 )
 @example(
@@ -52,7 +58,7 @@ class TerminateLoopException(Exception):
     param_label="Lower than the lowest scale",
     scale=min(list(_ENGINEERING_PREFIXES.keys())),
     unit="V",
-    data_strategy=np.random.random((5,))
+    data_strategy=_RNG.random((5,))
     * 10 ** (-3 + min(list(_ENGINEERING_PREFIXES.keys()))),
 )
 @settings(suppress_health_check=[HealthCheck.too_slow])
@@ -129,8 +135,10 @@ def test_plot_by_id_line_and_heatmap(experiment, request: FixtureRequest) -> Non
     inst = DummyInstrument("dummy", gates=["s1", "m1", "s2", "m2"])
     request.addfinalizer(inst.close)
 
-    inst.m1.get = np.random.randn
-    inst.m2.get = lambda: np.random.randint(0, 5)
+    rng = np.random.default_rng()
+
+    inst.m1.get = rng.standard_normal
+    inst.m2.get = lambda: rng.integers(0, 5)
 
     meas = Measurement()
     meas.register_parameter(inst.s1)
@@ -191,7 +199,7 @@ def test_plot_dataset_2d_shaped(
         except TerminateLoopException:
             pass
 
-    axes, cbs = plot_dataset(datasaver.dataset)
+    axes, _cbs = plot_dataset(datasaver.dataset)
     xlims = axes[0].get_xlim()
     ylims = axes[0].get_ylim()
 
@@ -367,3 +375,60 @@ def test__complex_to_real_preparser_complex_setpoint() -> None:
     assert measured_param["label"] == "measured voltage"
     assert measured_param["unit"] == "V"
     assert all(measured_param["data"] == np.array([0, 1, 2]))
+
+
+@pytest.mark.parametrize("params", [None, "y", "y2", ["y", "y2"]])
+def test_plot_dataset_parameters(experiment, request: FixtureRequest, params) -> None:
+    """
+    Test plotting of specified parameters with plot_dataset
+    function.
+    """
+    # Generate some data
+    x = Parameter(name="x", label="Voltage", unit="V", set_cmd=None, get_cmd=None)
+    y = Parameter(name="y", label="Voltage", unit="V", set_cmd=None, get_cmd=None)
+    y2 = Parameter(name="y2", label="Current", unit="A", set_cmd=None, get_cmd=None)
+
+    meas = Measurement()
+    meas.register_parameter(x)
+    meas.register_parameter(y, setpoints=[x])
+    meas.register_parameter(y2, setpoints=[x])
+
+    xvals = np.linspace(-5, 5, 250)
+
+    with meas.run() as datasaver:
+        for xnum in xvals:
+            datasaver.add_result((x, xnum), (y, xnum**2))
+            datasaver.add_result((x, xnum), (y2, -(xnum**2)))
+
+    dataset = datasaver.dataset
+
+    axes, _ = plot_dataset(dataset=dataset, parameters=params)
+
+    # None is default for parameters
+    # so if parameters is None all dependent parameters should be plotted
+    params = ["y", "y2"] if params is None else params
+
+    if params == ["y", "y2"]:
+        assert len(axes) == 2
+
+        for i, param in enumerate(["y", "y2"]):
+            data = dataset.get_parameter_data()[param][param]
+            artist = axes[i].get_children()[0]
+            assert isinstance(artist, Line2D)
+            plotted = artist.get_ydata()
+            # actual data and plotted not exactly equal (?)
+            # so check for very small diff
+            assert_allclose(np.array(plotted), data, rtol=1e-10)
+
+    # check only 'requested' parameter has been plotted
+    elif params == "y" or "y2":
+        assert isinstance(params, str)
+        assert len(axes) == 1
+        dsdata = dataset.get_parameter_data()
+        data = dsdata[params][params]
+        artist = axes[0].get_children()[0]
+        assert isinstance(artist, Line2D)
+        plotted = artist.get_ydata()
+        # actual data and plotted not exactly equal (?)
+        # so check for very small diff
+        assert_allclose(np.array(plotted), data, rtol=1e-10)

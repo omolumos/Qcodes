@@ -1,41 +1,38 @@
-from collections.abc import Callable
 from functools import wraps
 from operator import xor
-from typing import TYPE_CHECKING, Any, TypeVar, cast
+from typing import TYPE_CHECKING, ParamSpec, TypeVar
 
 from . import constants
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
 
-def as_csv(comps: "Iterable[Any]", sep: str = ",") -> str:
+def as_csv(comps: "Iterable[object]", sep: str = ",") -> str:
     """Returns items in iterable ls as comma-separated string"""
     return sep.join(format(x) for x in comps)
 
 
-MessageBuilderMethodT = TypeVar(
-    "MessageBuilderMethodT", bound=Callable[..., "MessageBuilder"]
-)
+P = ParamSpec("P")
 
 
-def final_command(f: MessageBuilderMethodT) -> MessageBuilderMethodT:
+def final_command(f: "Callable[P, MessageBuilder]") -> "Callable[P, MessageBuilder]":
     @wraps(f)
-    def wrapper(*args: Any, **kwargs: Any) -> "MessageBuilder":
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> "MessageBuilder":
         res: MessageBuilder = f(*args, **kwargs)
         res._msg.set_final()
 
         return res
 
-    return cast(MessageBuilderMethodT, wrapper)
+    return wrapper
 
 
-class CommandList(list[Any]):
+class CommandList[T](list[T]):
     def __init__(self) -> None:
         super().__init__()
         self.is_final = False
 
-    def append(self, obj: Any) -> None:
+    def append(self, value: T) -> None:
         if self.is_final:
             raise ValueError(
                 f"Cannot add commands after `{self[-1]}`. "
@@ -43,7 +40,7 @@ class CommandList(list[Any]):
                 f"message."
             )
         else:
-            super().append(obj)
+            super().append(value)
 
     def set_final(self) -> None:
         self.is_final = True
@@ -67,7 +64,7 @@ class MessageBuilder:
     """
 
     def __init__(self) -> None:
-        self._msg = CommandList()
+        self._msg: CommandList[str] = CommandList()
 
     @property
     def message(self) -> str:
@@ -335,7 +332,7 @@ class MessageBuilder:
         self,
         adc_type: constants.AIT.Type | int,
         mode: constants.AIT.Mode | int,
-        coeff: int | float | None = None,
+        coeff: float | None = None,
     ) -> "MessageBuilder":
         """
         This command is used to set the operation mode and the setup
@@ -659,7 +656,7 @@ class MessageBuilder:
         self,
         chnum: constants.ChNr | int,
         searchmode: constants.BinarySearchMode | int,
-        stop_condition: float | int,
+        stop_condition: float,
         i_range: constants.IMeasRange | int,
         target: float,
     ) -> "MessageBuilder":
@@ -732,7 +729,7 @@ class MessageBuilder:
         self,
         chnum: constants.ChNr | int,
         searchmode: constants.BinarySearchMode | int,
-        stop_condition: float | int,
+        stop_condition: float,
         v_range: constants.VMeasRange | int,
         target: float,
     ) -> "MessageBuilder":
@@ -887,7 +884,7 @@ class MessageBuilder:
             3. The source channel forces the Stop-D/2 value (or Stop+D/2 if
             Start>Stop), and the monitor channel executes a measurement. If
             the search stop condition is not satisfied, the measured data is
-            used to decide the direction (+ or –) of the next output change.
+            used to decide the direction (+ or -) of the next output change.
             The value of the change is always half of the previous change.
 
             4. Repeats the output change and measurement until the search
@@ -902,7 +899,7 @@ class MessageBuilder:
             2. The source channel forces the Start+D/2 value (or Start-D/2 if
             Start>Stop), and the monitor channel executes a measurement. If
             the search stop condition is not satisfied, the measured data is
-            used to decide the direction (+ or –) of the next output change.
+            used to decide the direction (+ or -) of the next output change.
             The value of the change is always half of the previous change.
 
             3. Repeats the output change and measurement until the search
@@ -1219,7 +1216,7 @@ class MessageBuilder:
         elif len(channels) > 15:
             raise ValueError("A maximum of 15 channels can be set.")
         else:
-            cmd = f"CL { as_csv(channels)}"
+            cmd = f"CL {as_csv(channels)}"
 
         self._msg.append(cmd)
         return self
@@ -2752,8 +2749,7 @@ class MessageBuilder:
         self, enable_data_output: bool, enable_leakage_current_compensation: bool
     ) -> "MessageBuilder":
         cmd = (
-            f"QSL {int(enable_data_output)},"
-            f"{int(enable_leakage_current_compensation)}"
+            f"QSL {int(enable_data_output)},{int(enable_leakage_current_compensation)}"
         )
 
         self._msg.append(cmd)
@@ -3533,7 +3529,7 @@ class MessageBuilder:
         return self
 
     def var(
-        self, variable_type: constants.VAR.Type | int, n: int, value: int | float
+        self, variable_type: constants.VAR.Type | int, n: int, value: float
     ) -> "MessageBuilder":
         cmd = f"VAR {variable_type},{n},{value}"
 
@@ -3987,3 +3983,13 @@ class MessageBuilder:
 
         self._msg.append(cmd)
         return self
+
+
+if not TYPE_CHECKING:
+    from qcodes.utils.deprecate import _make_deprecated_typevars_getattr
+
+    _deprecated_typevars: dict[str, TypeVar] = {
+        "T": TypeVar("T"),
+    }
+
+    __getattr__ = _make_deprecated_typevars_getattr(__name__, _deprecated_typevars)

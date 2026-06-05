@@ -395,11 +395,3 @@ class AlazarTechATS9440(AlazarTechATS):
             vals=validators.Ints(min_value=0),
         )
         """Parameter buffer_timeout"""
-
-
-class AlazarTech_ATS9440(AlazarTechATS9440):
-    """
-    Alias for backwards compatibility. Will eventually be deprecated and removed
-    """
-
-    pass

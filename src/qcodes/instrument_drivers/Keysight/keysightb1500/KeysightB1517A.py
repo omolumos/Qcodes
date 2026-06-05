@@ -1,13 +1,15 @@
 import re
 import textwrap
-from typing import TYPE_CHECKING, Any, Literal, cast, overload
+from typing import TYPE_CHECKING, Any, Generic, Literal, NotRequired, Unpack, overload
 
 import numpy as np
-from typing_extensions import NotRequired, TypedDict, Unpack
+import numpy.typing as npt
+from typing_extensions import TypedDict
 
 import qcodes.validators as vals
 from qcodes.instrument import InstrumentBaseKWArgs, InstrumentChannel
 from qcodes.parameters import Group, GroupParameter, Parameter, ParamRawDataType
+from qcodes.parameters.parameter_base import ParameterDataTypeVar
 
 from . import constants
 from .constants import (
@@ -49,7 +51,7 @@ class SweepSteps(TypedDict):
     power_compliance: float | None
 
 
-class KeysightB1500IVSweeper(InstrumentChannel):
+class KeysightB1500IVSweeper(InstrumentChannel["KeysightB1517A"]):
     def __init__(
         self,
         parent: "KeysightB1517A",
@@ -694,13 +696,12 @@ class KeysightB1500IVSweeper(InstrumentChannel):
         return out_dict
 
 
-IVSweeper = KeysightB1500IVSweeper
-"""
-Alias for backwards compatibility
-"""
-
-
-class _ParameterWithStatus(Parameter):
+class _ParameterWithStatus(
+    Parameter[ParameterDataTypeVar, "KeysightB1517A"],
+    # Generic can be replaced with PEP 695 type params once Python 3.12
+    # support is dropped (TypeVars use default= which requires PEP 696)
+    Generic[ParameterDataTypeVar],  # noqa: UP046
+):
     def __init__(self, *args: Any, **kwargs: Any):
         super().__init__(*args, **kwargs)
 
@@ -725,9 +726,14 @@ class _ParameterWithStatus(Parameter):
         return snapshot
 
 
-class _SpotMeasurementVoltageParameter(_ParameterWithStatus):
+class _SpotMeasurementVoltageParameter(
+    _ParameterWithStatus[ParameterDataTypeVar],
+    # Generic can be replaced with PEP 695 type params once Python 3.12
+    # support is dropped (TypeVars use default= which requires PEP 696)
+    Generic[ParameterDataTypeVar],  # noqa: UP046
+):
     def set_raw(self, value: ParamRawDataType) -> None:
-        smu = cast("KeysightB1517A", self.instrument)
+        smu = self.instrument
 
         if smu._source_config["output_range"] is None:
             smu._source_config["output_range"] = constants.VOutputRange.AUTO
@@ -746,12 +752,12 @@ class _SpotMeasurementVoltageParameter(_ParameterWithStatus):
         )
         smu.write(msg.message)
 
-        smu.root_instrument._reset_measurement_statuses_of_smu_spot_measurement_parameters(
+        smu.parent._reset_measurement_statuses_of_smu_spot_measurement_parameters(
             "voltage"
         )
 
     def get_raw(self) -> ParamRawDataType:
-        smu = cast("KeysightB1517A", self.instrument)
+        smu = self.instrument
 
         msg = MessageBuilder().tv(
             chnum=smu.channels[0],
@@ -766,9 +772,14 @@ class _SpotMeasurementVoltageParameter(_ParameterWithStatus):
         return parsed["value"]
 
 
-class _SpotMeasurementCurrentParameter(_ParameterWithStatus):
+class _SpotMeasurementCurrentParameter(
+    _ParameterWithStatus[ParameterDataTypeVar],
+    # Generic can be replaced with PEP 695 type params once Python 3.12
+    # support is dropped (TypeVars use default= which requires PEP 696)
+    Generic[ParameterDataTypeVar],  # noqa: UP046
+):
     def set_raw(self, value: ParamRawDataType) -> None:
-        smu = cast("KeysightB1517A", self.instrument)
+        smu = self.instrument
 
         if smu._source_config["output_range"] is None:
             smu._source_config["output_range"] = constants.IOutputRange.AUTO
@@ -787,12 +798,12 @@ class _SpotMeasurementCurrentParameter(_ParameterWithStatus):
         )
         smu.write(msg.message)
 
-        smu.root_instrument._reset_measurement_statuses_of_smu_spot_measurement_parameters(
+        smu.parent._reset_measurement_statuses_of_smu_spot_measurement_parameters(
             "current"
         )
 
     def get_raw(self) -> ParamRawDataType:
-        smu = cast("KeysightB1517A", self.instrument)
+        smu = self.instrument
 
         msg = MessageBuilder().ti(
             chnum=smu.channels[0],
@@ -856,7 +867,11 @@ class KeysightB1517A(KeysightB1500Module):
         # We want to snapshot these configuration dictionaries
         self._meta_attrs += ["_measure_config", "_source_config", "_timing_parameters"]
 
-        self.add_submodule("iv_sweep", KeysightB1500IVSweeper(self, "iv_sweep"))
+        self.iv_sweep: KeysightB1500IVSweeper = self.add_submodule(
+            "iv_sweep", KeysightB1500IVSweeper(self, "iv_sweep")
+        )
+        """Instrument module iv_sweep"""
+
         self.setup_fnc_already_run: bool = False
         self.power_line_frequency: int = 50
         self._average_coefficient: int = 1
@@ -1070,10 +1085,10 @@ class KeysightB1517A(KeysightB1500Module):
         else:
             raise Exception("set timing parameters first")
 
-    def _get_time_axis(self) -> np.ndarray:
+    def _get_time_axis(self) -> npt.NDArray:
         sample_rate = self._timing_parameters["interval"]
         total_time = self._total_measurement_time()
-        time_xaxis: np.ndarray = np.arange(0, total_time, sample_rate)
+        time_xaxis: npt.NDArray = np.arange(0, total_time, sample_rate)
         return time_xaxis
 
     def _total_measurement_time(self) -> float:
@@ -1143,14 +1158,14 @@ class KeysightB1517A(KeysightB1500Module):
                 True: Connect.
 
         """
-        self.root_instrument.enable_smu_filters(
+        self.parent.enable_smu_filters(
             enable_filter=enable_filter, channels=[self.channels[0]]
         )
 
     def source_config(
         self,
         output_range: constants.OutputRange,
-        compliance: float | int | None = None,
+        compliance: float | None = None,
         compl_polarity: constants.CompliancePolarityMode | None = None,
         min_compliance_range: constants.MeasureRange | None = None,
     ) -> None:
@@ -1395,12 +1410,6 @@ class KeysightB1517A(KeysightB1500Module):
         self.iv_sweep.sweep_end(v_end)
         self.iv_sweep.sweep_steps(n_steps)
         self.iv_sweep.current_compliance(i_comp)
-        self.root_instrument.clear_timer_count()
+        self.parent.clear_timer_count()
 
         self.setup_fnc_already_run = True
-
-
-B1517A = KeysightB1517A
-"""
-Alias for backwards compatibility
-"""

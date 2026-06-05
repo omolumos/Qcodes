@@ -15,10 +15,11 @@ from os.path import expanduser, normpath
 from typing import TYPE_CHECKING, Literal
 
 import numpy as np
+import numpy.typing as npt
 
 import qcodes
 from qcodes.dataset.experiment_settings import reset_default_experiment_id
-from qcodes.dataset.sqlite.connection import ConnectionPlus
+from qcodes.dataset.sqlite.connection import AtomicConnection
 from qcodes.dataset.sqlite.db_upgrades import (
     _latest_available_version,
     perform_db_upgrade,
@@ -28,14 +29,14 @@ from qcodes.dataset.sqlite.initial_schema import init_db
 from qcodes.utils.types import complex_types, numpy_floats, numpy_ints
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator
     from pathlib import Path
 
 JournalMode = Literal["DELETE", "TRUNCATE", "PERSIST", "MEMORY", "WAL", "OFF"]
 
 
 # utility function to allow sqlite/numpy type
-def _adapt_array(arr: np.ndarray) -> sqlite3.Binary:
+def _adapt_array(arr: npt.NDArray) -> sqlite3.Binary:
     """
     See this:
     https://stackoverflow.com/questions/3425320/sqlite3-programmingerror-you-must-not-use-8-bit-bytestrings-unless-you-use-a-te
@@ -50,7 +51,7 @@ def _adapt_array(arr: np.ndarray) -> sqlite3.Binary:
     return sqlite3.Binary(out.read())
 
 
-def _convert_array(text: bytes) -> np.ndarray:
+def _convert_array(text: bytes) -> npt.NDArray:
     # Using np.lib.format.read_array (counterpart of np.lib.format.write_array)
     # npy format version 3.0 is 3 times faster than previous verions (no clean up step
     # for python 2 backward compatibility)
@@ -119,7 +120,9 @@ def _adapt_complex(value: complex | np.complexfloating) -> sqlite3.Binary:
     return sqlite3.Binary(out.read())
 
 
-def connect(name: str | Path, debug: bool = False, version: int = -1) -> ConnectionPlus:
+def connect(
+    name: str | Path, debug: bool = False, version: int = -1, read_only: bool = False
+) -> AtomicConnection:
     """
     Connect or create  database. If debug the queries will be echoed back.
     This function takes care of registering the numpy/sqlite type
@@ -130,10 +133,11 @@ def connect(name: str | Path, debug: bool = False, version: int = -1) -> Connect
         debug: should tracing be turned on.
         version: which version to create. We count from 0. -1 means 'latest'.
             Should always be left at -1 except when testing.
+        read_only: Should the database be opened in read only mode.
 
     Returns:
         connection object to the database (note, it is
-        :class:`ConnectionPlus`, not :class:`sqlite3.Connection`)
+        :class:`AtomicConnection`, which is a subclass of :class:`sqlite3.Connection`)
 
     """
     # register numpy->binary(TEXT) adapter
@@ -141,10 +145,18 @@ def connect(name: str | Path, debug: bool = False, version: int = -1) -> Connect
     # register binary(TEXT) -> numpy converter
     sqlite3.register_converter("array", _convert_array)
 
-    sqlite3_conn = sqlite3.connect(
-        name, detect_types=sqlite3.PARSE_DECLTYPES, check_same_thread=True
+    path = f"file:{name!s}"
+
+    if read_only:
+        path = path + "?mode=ro"
+
+    conn = sqlite3.connect(
+        path,
+        detect_types=sqlite3.PARSE_DECLTYPES,
+        check_same_thread=True,
+        uri=True,
+        factory=AtomicConnection,
     )
-    conn = ConnectionPlus(sqlite3_conn)
 
     latest_supported_version = _latest_available_version()
     db_version = get_user_version(conn)
@@ -162,7 +174,7 @@ def connect(name: str | Path, debug: bool = False, version: int = -1) -> Connect
 
     sqlite3.register_converter("numeric", _convert_numeric)
 
-    for numpy_float in (float,) + numpy_floats:
+    for numpy_float in (float, *numpy_floats):
         sqlite3.register_adapter(numpy_float, _adapt_float)
 
     for complex_type in complex_types:
@@ -208,7 +220,10 @@ def get_DB_debug() -> bool:
     return bool(qcodes.config["core"]["db_debug"])
 
 
-def initialise_database(journal_mode: JournalMode | None = "WAL") -> None:
+def initialise_database(
+    journal_mode: JournalMode | None = "WAL",
+    db_path: str | Path | None = None,
+) -> None:
     """
     Initialise a database in the location specified by the config object
     and set ``atomic commit and rollback mode`` of the db. The db is created
@@ -220,11 +235,14 @@ def initialise_database(journal_mode: JournalMode | None = "WAL") -> None:
         journal_mode: Which `journal_mode` should be used for atomic commit and rollback.
             Options are DELETE, TRUNCATE, PERSIST, MEMORY, WAL and OFF. If set to None
             no changes are made.
+        db_path: Path to database file. If None, the path specified in the config object is used.
 
     """
     # calling connect performs all the needed actions to create and upgrade
     # the db to the latest version.
-    conn = connect(get_DB_location(), get_DB_debug())
+    if db_path is None:
+        db_path = get_DB_location()
+    conn = connect(db_path, get_DB_debug())
     reset_default_experiment_id(conn)
     if journal_mode is not None:
         set_journal_mode(conn, journal_mode)
@@ -232,34 +250,13 @@ def initialise_database(journal_mode: JournalMode | None = "WAL") -> None:
     del conn
 
 
-def set_journal_mode(conn: ConnectionPlus, journal_mode: JournalMode) -> None:
-    """
-    Set the ``atomic commit and rollback mode`` of the sqlite database.
-    See https://www.sqlite.org/pragma.html#pragma_journal_mode for details.
-
-    Args:
-        conn: Connection to the database.
-        journal_mode: Which `journal_mode` should be used for atomic commit and rollback.
-            Options are DELETE, TRUNCATE, PERSIST, MEMORY, WAL and OFF.
-
-    """
-    valid_journal_modes = ["DELETE", "TRUNCATE", "PERSIST", "MEMORY", "WAL", "OFF"]
-    if journal_mode not in valid_journal_modes:
-        raise RuntimeError(
-            f"Invalid journal_mode {journal_mode} "
-            f"Valid modes are {valid_journal_modes}"
-        )
-    query = f"PRAGMA journal_mode={journal_mode};"
-    cursor = conn.cursor()
-    cursor.execute(query)
-
-
 def initialise_or_create_database_at(
     db_file_with_abs_path: str | Path, journal_mode: JournalMode | None = "WAL"
 ) -> None:
     """
-    This function sets up QCoDeS to refer to the given database file. If the
-    database file does not exist, it will be initiated.
+    Initialises or creates a database at the specified location and configures QCoDeS to use
+    this as the default database for the duration of the session.
+
 
     Args:
         db_file_with_abs_path: Database file name with absolute path, for example
@@ -274,51 +271,83 @@ def initialise_or_create_database_at(
 
 
 @contextmanager
-def initialised_database_at(db_file_with_abs_path: str | Path) -> Iterator[None]:
+def initialised_database_at(
+    db_file_with_abs_path: str | Path, *, journal_mode: JournalMode | None = "WAL"
+) -> Generator[None, None, None]:
     """
-    Initializes or creates a database and restores the 'db_location' afterwards.
+    Initialises or creates a database at the specified location, configures QCoDeS to use this as the
+    default database for the duration of the context, and restores the 'db_location' afterwards.
 
     Args:
         db_file_with_abs_path: Database file name with absolute path, for example
             ``C:\\mydata\\majorana_experiments.db``
+        journal_mode: Which `journal_mode` should be used for atomic commit and rollback.
+            Options are DELETE, TRUNCATE, PERSIST, MEMORY, WAL and OFF. If set to None
+            no changes are made.
 
     """
     db_location = qcodes.config["core"]["db_location"]
     try:
-        initialise_or_create_database_at(db_file_with_abs_path)
+        initialise_or_create_database_at(
+            db_file_with_abs_path, journal_mode=journal_mode
+        )
         yield
     finally:
         qcodes.config["core"]["db_location"] = db_location
 
 
+def set_journal_mode(conn: AtomicConnection, journal_mode: JournalMode) -> None:
+    """
+    Set the ``atomic commit and rollback mode`` of the sqlite database.
+    See https://www.sqlite.org/pragma.html#pragma_journal_mode for details.
+
+    Args:
+        conn: Connection to the database.
+        journal_mode: Which `journal_mode` should be used for atomic commit and rollback.
+            Options are DELETE, TRUNCATE, PERSIST, MEMORY, WAL and OFF.
+
+    """
+    valid_journal_modes = ["DELETE", "TRUNCATE", "PERSIST", "MEMORY", "WAL", "OFF"]
+    if journal_mode not in valid_journal_modes:
+        raise RuntimeError(
+            f"Invalid journal_mode {journal_mode} Valid modes are {valid_journal_modes}"
+        )
+    query = f"PRAGMA journal_mode={journal_mode};"
+    cursor = conn.cursor()
+    cursor.execute(query)
+
+
 def conn_from_dbpath_or_conn(
-    conn: ConnectionPlus | None, path_to_db: str | Path | None
-) -> ConnectionPlus:
+    conn: AtomicConnection | None,
+    path_to_db: str | Path | None,
+    read_only: bool = False,
+) -> AtomicConnection:
     """
     A small helper function to abstract the logic needed for functions
-    that take either a `ConnectionPlus` or the path to a db file.
+    that take either an `AtomicConnection` or the path to a db file.
     If neither is given this will fall back to the default db location.
     It is an error to supply both.
 
     Args:
-        conn: A ConnectionPlus object pointing to a sqlite database
+        conn: A AtomicConnection object pointing to a sqlite database
         path_to_db: The path to a db file.
+        read_only: whether to open the connection in read-only mode.
+            Only takes effect if `conn` is not given.
 
     Returns:
-        A `ConnectionPlus` object
+        A `AtomicConnection` object
 
     """
 
     if path_to_db is not None and conn is not None:
         raise ValueError(
-            "Received BOTH conn and path_to_db. Please "
-            "provide only one or the other."
+            "Received BOTH conn and path_to_db. Please provide only one or the other."
         )
     if conn is None and path_to_db is None:
         path_to_db = get_DB_location()
 
     if conn is None and path_to_db is not None:
-        conn = connect(path_to_db, get_DB_debug())
+        conn = connect(path_to_db, get_DB_debug(), read_only=read_only)
     elif conn is not None:
         pass
     else:

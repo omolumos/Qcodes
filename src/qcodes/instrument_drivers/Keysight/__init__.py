@@ -13,6 +13,7 @@ from .Keysight_33509b import Keysight33509B
 from .Keysight_33511b import Keysight33511B
 from .Keysight_33512b import Keysight33512B
 from .Keysight_33522b import Keysight33522B
+from .Keysight_33611a import Keysight33611A
 from .Keysight_33622a import Keysight33622A
 from .Keysight_34410A_submodules import Keysight34410A
 from .Keysight_34411A_submodules import Keysight34411A
@@ -42,10 +43,14 @@ from .Keysight_N9030B import (
     KeysightN9030BPhaseNoiseMode,
     KeysightN9030BSpectrumAnalyzerMode,
 )
+from .Keysight_P5002B import KeysightP5002B
+from .Keysight_P5004B import KeysightP5004B
 from .Keysight_P9374A import KeysightP9374A
 from .KeysightAgilent_33XXX import (
     Keysight33xxx,
+    Keysight33xxxDualChannels,
     Keysight33xxxOutputChannel,
+    Keysight33xxxSingleChannel,
     Keysight33xxxSyncChannel,
 )
 from .keysightb1500.KeysightB1500_base import KeysightB1500
@@ -73,41 +78,44 @@ from .private.Keysight_344xxA_submodules import (
 
 __all__ = [
     "Keysight33120A",
+    "Keysight33xxx",
+    "Keysight33xxxDualChannels",
+    "Keysight33xxxOutputChannel",
+    "Keysight33xxxSingleChannel",
+    "Keysight33xxxSyncChannel",
+    "Keysight344xxA",
+    "Keysight344xxADisplay",
+    "Keysight344xxASample",
+    "Keysight344xxATrigger",
     "Keysight33210A",
     "Keysight33250A",
     "Keysight33509B",
     "Keysight33511B",
     "Keysight33512B",
     "Keysight33522B",
+    "Keysight33611A",
     "Keysight33622A",
-    "Keysight33xxx",
-    "Keysight33xxxOutputChannel",
-    "Keysight33xxxSyncChannel",
     "Keysight34410A",
     "Keysight34411A",
     "Keysight34460A",
     "Keysight34461A",
     "Keysight34465A",
     "Keysight34470A",
-    "Keysight344xxA",
-    "Keysight344xxADisplay",
-    "Keysight344xxASample",
-    "Keysight344xxATrigger",
     "Keysight34934A",
     "Keysight34980A",
     "Keysight34980ASwitchMatrixSubModule",
+    "KeysightB220X",
     "KeysightB1500",
-    "KeysightB1500Module",
     "KeysightB1500CVSweepMeasurement",
     "KeysightB1500CVSweeper",
     "KeysightB1500Correction",
     "KeysightB1500FrequencyList",
     "KeysightB1500IVSweeper",
+    "KeysightB1500Module",
     "KeysightB1511B",
     "KeysightB1517A",
     "KeysightB1520A",
     "KeysightB1530A",
-    "KeysightB220X",
     "KeysightB2200",
     "KeysightB2201",
     "KeysightB2962A",
@@ -122,9 +130,9 @@ __all__ = [
     "KeysightInfiniiumChannel",
     "KeysightInfiniiumFunction",
     "KeysightInfiniiumUnboundMeasurement",
+    "KeysightM960x",
     "KeysightM9336A",
     "KeysightM9336AAWGChannel",
-    "KeysightM960x",
     "KeysightN5173B",
     "KeysightN5183B",
     "KeysightN5222B",
@@ -136,9 +144,11 @@ __all__ = [
     "KeysightN9030B",
     "KeysightN9030BPhaseNoiseMode",
     "KeysightN9030BSpectrumAnalyzerMode",
+    "KeysightP5002B",
+    "KeysightP5004B",
     "KeysightP9374A",
     "KeysightPNABase",
-    "KeysightPNAxBase",
     "KeysightPNAPort",
     "KeysightPNATrace",
+    "KeysightPNAxBase",
 ]
